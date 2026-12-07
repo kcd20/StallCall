@@ -153,7 +153,13 @@
   border-radius: 31px;
   background: var(--color-accent);
   color: #fff;
+  text-decoration: none;
   box-shadow: 0 12px 28px -8px oklch(0.57 0.19 32 / 0.55);
+}
+
+.cartBar:focus-visible {
+  outline: 3px solid var(--color-ink);
+  outline-offset: 3px;
 }
 
 .cartCount {

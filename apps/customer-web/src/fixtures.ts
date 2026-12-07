@@ -1,5 +1,6 @@
 // Sample data for tests, shaped like real API responses.
 import type { Dish, Order, StallDetail } from './api.ts';
+import type { Cart } from './cart/cart.ts';
 
 export const STALL_ID = '6f1c2a4e-0000-4000-8000-000000000001';
 export const ORDER_ID = '6f1c2a4e-0000-4000-8000-0000000000f1';
@@ -30,6 +31,17 @@ export function makeStall(overrides: Partial<StallDetail> = {}): StallDetail {
       makeDish({ name: 'Oyster Sauce Kailan', description: '', priceCents: 500 }),
     ],
     ...overrides,
+  };
+}
+
+// 2 × Steamed Chicken Rice (S$4.50) + 1 × Oyster Sauce Kailan (S$5.00) = S$14.00
+export function makeCart(): Cart {
+  return {
+    stallId: STALL_ID,
+    items: [
+      { dishId: 'dish-rice', dishName: 'Steamed Chicken Rice', unitPriceCents: 450, quantity: 2 },
+      { dishId: 'dish-kailan', dishName: 'Oyster Sauce Kailan', unitPriceCents: 500, quantity: 1 },
+    ],
   };
 }
 

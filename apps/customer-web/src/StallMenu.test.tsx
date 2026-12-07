@@ -11,9 +11,9 @@ function serveStall(stall: StallDetail) {
   return mockFetch({ [STALL_URL]: () => jsonResponse(stall) });
 }
 
-// The polite live region that sums up the order.
-function orderSummary() {
-  return screen.queryByText(/in your order/);
+// The bar at the bottom that sums up the order and opens it.
+function orderBar() {
+  return screen.queryByRole('link', { name: /^View order/ });
 }
 
 describe('StallMenu', () => {
@@ -38,8 +38,8 @@ describe('StallMenu', () => {
     await user.click(await screen.findByRole('button', { name: 'Add Steamed Chicken Rice' }));
     await user.click(screen.getByRole('button', { name: 'Add Oyster Sauce Kailan' }));
 
-    expect(orderSummary()).toHaveTextContent('2 items in your order');
-    expect(orderSummary()?.parentElement).toHaveTextContent('S$9.50');
+    expect(orderBar()).toHaveAccessibleName('View order, 2 items, S$9.50');
+    expect(orderBar()).toHaveAttribute('href', '/order');
   });
 
   it('shows the quantity on the button once a dish is in the order', async () => {
@@ -56,7 +56,7 @@ describe('StallMenu', () => {
     expect(within(rice).getByRole('button')).toHaveAccessibleName(
       'Add another Steamed Chicken Rice, 2 in order',
     );
-    expect(orderSummary()).toHaveTextContent('2 items in your order');
+    expect(orderBar()).toHaveAccessibleName(/2 items/);
   });
 
   it('shows no order bar until something is added', async () => {
@@ -65,7 +65,7 @@ describe('StallMenu', () => {
     renderApp(`/stalls/${STALL_ID}`);
 
     await screen.findByRole('heading', { name: 'Ah Kow Chicken Rice' });
-    expect(orderSummary()).not.toBeInTheDocument();
+    expect(orderBar()).not.toBeInTheDocument();
   });
 
   it('marks sold-out dishes and offers no way to add them', async () => {
@@ -126,6 +126,6 @@ describe('StallMenu', () => {
     await user.click(screen.getByRole('link', { name: 'Back to stalls' }));
     await user.click(await screen.findByRole('link', { name: /Ah Kow Chicken Rice/ }));
 
-    expect(await screen.findByText('1 item in your order')).toBeInTheDocument();
+    expect(await screen.findByRole('link', { name: /^View order, 1 item,/ })).toBeInTheDocument();
   });
 });

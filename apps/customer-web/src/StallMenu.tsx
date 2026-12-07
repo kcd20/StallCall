@@ -1,6 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { AddButton, Button, WaitBadge } from '@stallcall/ui';
-import { useParams } from 'react-router';
+import { Link, useParams } from 'react-router';
 import { BackLink } from './BackLink.tsx';
 import { ApiError, fetchStall, type Dish, type StallDetail } from './api.ts';
 import { itemCount, MAX_QUANTITY, quantityOf, totalCents } from './cart/cart.ts';
@@ -117,25 +117,24 @@ function DishRow({ dish, stall }: { dish: Dish; stall: StallDetail }) {
   );
 }
 
-// Shows what's in the cart for this stall. Announced politely to screen
-// readers as it changes.
-// TODO(next commit): make this a link to the order screen.
+// Shows what's in the cart for this stall and opens the order screen.
+// Changes are announced politely to screen readers.
 function CartBar({ stallId }: { stallId: string }) {
   const { cart } = useCart();
   const count = cart.stallId === stallId ? itemCount(cart) : 0;
+  const items = count === 1 ? '1 item' : `${count} items`;
+  const total = formatPrice(totalCents(cart));
 
   return (
     <div className={styles.cartBarSlot} aria-live="polite">
       {count > 0 && (
-        <div className={styles.cartBar}>
+        <Link to="/order" className={styles.cartBar} aria-label={`View order, ${items}, ${total}`}>
           <span className={styles.cartCount} aria-hidden="true">
             {count}
           </span>
-          <span className={styles.cartLabel}>
-            {count === 1 ? '1 item' : `${count} items`} in your order
-          </span>
-          <span className={styles.cartTotal}>{formatPrice(totalCents(cart))}</span>
-        </div>
+          <span className={styles.cartLabel}>View order</span>
+          <span className={styles.cartTotal}>{total}</span>
+        </Link>
       )}
     </div>
   );
