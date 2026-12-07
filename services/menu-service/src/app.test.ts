@@ -1,6 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
-import type { MenuStore, StallDetail } from './menu-store.js';
+import type { MenuStore } from './menu-store.js';
+import type { StallDetail } from './schemas.js';
 
 const chickenRice: StallDetail = {
   id: '6f1c2a4e-0000-4000-8000-000000000001',
@@ -103,5 +104,27 @@ describe('GET /stalls/:id', () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ error: 'Bad Request' });
+  });
+});
+
+describe('API docs', () => {
+  const app = buildApp({ store: fakeStore([]) });
+  afterAll(() => app.close());
+
+  it('serves an OpenAPI description of every route', async () => {
+    const res = await app.inject({ method: 'GET', url: '/docs/json' });
+
+    expect(res.statusCode).toBe(200);
+    const doc = res.json();
+    expect(doc.openapi).toMatch(/^3\./);
+    expect(Object.keys(doc.paths)).toEqual(
+      expect.arrayContaining(['/health', '/stalls', '/stalls/{id}']),
+    );
+  });
+
+  it('serves the interactive docs page', async () => {
+    const res = await app.inject({ method: 'GET', url: '/docs' });
+
+    expect(res.statusCode).toBeLessThan(400);
   });
 });

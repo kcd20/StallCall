@@ -1,29 +1,7 @@
 import type { Db } from './db.js';
-
-// The shape the API returns. Defined here, not taken from Prisma, so adding a
+// The API shapes come from the Zod schemas, not from Prisma, so adding a
 // database column never changes the API by accident.
-export interface StallSummary {
-  id: string;
-  name: string;
-  stallNumber: string;
-  hawkerCentre: string;
-  cuisine: string;
-  isOpen: boolean;
-  avgPrepMinutes: number;
-}
-
-export interface Dish {
-  id: string;
-  name: string;
-  description: string;
-  priceCents: number; // SGD, integer cents: 450 means S$4.50
-  isAvailable: boolean;
-  imageUrl: string | null;
-}
-
-export interface StallDetail extends StallSummary {
-  dishes: Dish[];
-}
+import type { StallDetail, StallSummary } from './schemas.js';
 
 // Everything the routes need from the database. Routes depend on this
 // interface, so tests can pass an in-memory fake instead of Postgres.
