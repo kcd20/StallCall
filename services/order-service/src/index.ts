@@ -1,14 +1,23 @@
 import { z } from 'zod';
 import { buildApp } from './app.js';
+import { createDb } from './db.js';
+import { createPrismaOrderStore } from './order-store.js';
 
 const env = z
   .object({
     PORT: z.coerce.number().int().positive().default(4002),
     HOST: z.string().default('0.0.0.0'),
+    DATABASE_URL: z.string().min(1),
   })
   .parse(process.env);
 
-const app = buildApp({ logger: true });
+const db = createDb(env.DATABASE_URL);
+const app = buildApp({ store: createPrismaOrderStore(db) }, { logger: true });
+
+// Close the database connections when the server shuts down.
+app.addHook('onClose', async () => {
+  await db.$disconnect();
+});
 
 try {
   await app.listen({ port: env.PORT, host: env.HOST });
