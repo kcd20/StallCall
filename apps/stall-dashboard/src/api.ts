@@ -76,3 +76,14 @@ export async function fetchStallOrders(stallId: string): Promise<Order[]> {
   );
   return body.orders;
 }
+
+// Moves an order to its next status. The server refuses moves its state
+// machine doesn't allow, or that clash with a change someone else just made,
+// with 409 Conflict.
+export function updateOrderStatus(orderId: string, status: OrderStatus): Promise<Order> {
+  return requestJson<Order>(`${ORDER_API}/orders/${encodeURIComponent(orderId)}/status`, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ status }),
+  });
+}

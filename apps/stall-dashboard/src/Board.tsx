@@ -1,8 +1,8 @@
 import { useQuery } from '@tanstack/react-query';
 import { Button } from '@stallcall/ui';
-import { useEffect } from 'react';
+import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { ApiError, fetchStall, fetchStallOrders } from './api.ts';
+import { ApiError, fetchStall, fetchStallOrders, type Order } from './api.ts';
 import { Message } from './Message.tsx';
 import { OrderColumns } from './OrderColumns.tsx';
 import { POLL_INTERVAL_MS } from './queue.ts';
@@ -21,6 +21,16 @@ export function Board() {
     refetchInterval: POLL_INTERVAL_MS,
   });
   const now = useNow(30_000);
+
+  // "A002 was just updated on another device", shown for a few seconds.
+  const [notice, setNotice] = useState<string | null>(null);
+  useEffect(() => {
+    if (!notice) return;
+    const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+    return () => clearTimeout(timer);
+  }, [notice]);
+  const onConflict = (order: Order) =>
+    setNotice(`${order.orderNumber} was just updated on another device.`);
   const errorStatus = stall.error instanceof ApiError ? stall.error.status : null;
   const notFound = errorStatus === 400 || errorStatus === 404;
 
@@ -91,8 +101,13 @@ export function Board() {
         </div>
       )}
 
+      {/* Always in the page, so screen readers announce each new notice. */}
+      <p className={styles.notice} role="status" data-visible={notice !== null}>
+        {notice}
+      </p>
+
       {orders.data ? (
-        <OrderColumns orders={orders.data} now={now} stale={offline} />
+        <OrderColumns orders={orders.data} now={now} stale={offline} onConflict={onConflict} />
       ) : orders.isPending ? (
         <p role="status" className={styles.loading}>
           Loading orders…
@@ -101,6 +116,8 @@ export function Board() {
     </>
   );
 }
+
+const NOTICE_MS = 6000;
 
 // e.g. "12:18", in the tablet's own time zone.
 function formatClock(timestamp: number): string {

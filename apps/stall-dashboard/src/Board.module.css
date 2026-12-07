@@ -114,3 +114,19 @@
   outline: 3px solid var(--color-accent);
   outline-offset: 3px;
 }
+
+/* Short-lived notice, e.g. another tablet changed an order first. */
+.notice {
+  margin: 0 0 14px;
+  padding: 12px 18px;
+  border-radius: 16px;
+  background: var(--color-ink);
+  color: var(--color-bg);
+  font-weight: 700;
+  font-size: 17px;
+}
+
+.notice[data-visible='false'] {
+  margin: 0;
+  padding: 0;
+}

@@ -1,0 +1,105 @@
+/* Big buttons: tapped with wet or busy hands from arm's length. */
+
+.actions {
+  display: flex;
+  gap: 10px;
+}
+
+.next {
+  flex: 1;
+  height: 68px;
+  border: none;
+  border-radius: 18px;
+  background: var(--color-accent);
+  color: #fff;
+  font: 800 22px var(--font-body);
+  cursor: pointer;
+}
+
+.next[data-to='READY'] {
+  background: var(--color-ready);
+}
+
+.next[data-to='COLLECTED'] {
+  background: var(--color-ink);
+  color: var(--color-bg);
+}
+
+.cancel,
+.keep {
+  height: 68px;
+  padding: 0 18px;
+  border: 2px solid var(--color-line);
+  border-radius: 18px;
+  background: var(--color-card);
+  color: var(--color-ink-muted);
+  font: 700 17px var(--font-body);
+  cursor: pointer;
+}
+
+.next:disabled,
+.cancel:disabled,
+.keep:disabled,
+.danger:disabled {
+  opacity: 0.55;
+  cursor: progress;
+}
+
+.next:focus-visible,
+.cancel:focus-visible,
+.keep:focus-visible,
+.danger:focus-visible {
+  outline: 3px solid var(--color-ink);
+  outline-offset: 3px;
+}
+
+.confirm {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 10px 10px 10px 16px;
+  border-radius: 18px;
+  background: var(--color-accent-soft);
+}
+
+.confirmText {
+  flex: 1;
+  font-weight: 800;
+  font-size: 18px;
+  color: var(--color-accent-ink);
+}
+
+.danger {
+  height: 56px;
+  padding: 0 18px;
+  border: none;
+  border-radius: 14px;
+  background: var(--color-accent);
+  color: #fff;
+  font: 800 17px var(--font-body);
+  cursor: pointer;
+}
+
+.confirm .keep {
+  height: 56px;
+  border-radius: 14px;
+}
+
+.error {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--color-preparing-soft);
+  color: var(--color-ink);
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

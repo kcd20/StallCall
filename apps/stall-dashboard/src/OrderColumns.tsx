@@ -1,4 +1,5 @@
 import type { Order } from './api.ts';
+import { CardActions } from './CardActions.tsx';
 import styles from './OrderColumns.module.css';
 import {
   formatMinutes,
@@ -18,10 +19,11 @@ interface OrderColumnsProps {
   orders: readonly Order[];
   now: number;
   stale: boolean; // updates stopped arriving: what's shown may be out of date
+  onConflict: (order: Order) => void; // another device changed an order first
 }
 
 // The New / Preparing / Ready columns of the live board (screen T1).
-export function OrderColumns({ orders, now, stale }: OrderColumnsProps) {
+export function OrderColumns({ orders, now, stale, onConflict }: OrderColumnsProps) {
   const columns = toColumns(orders);
 
   return (
@@ -52,6 +54,7 @@ export function OrderColumns({ orders, now, stale }: OrderColumnsProps) {
                       isNew={column.id === 'new'}
                       minutes={minutesSince(order.updatedAt, now)}
                       since={column.since}
+                      onConflict={onConflict}
                     />
                   </li>
                 ))}
@@ -69,9 +72,10 @@ interface OrderCardProps {
   isNew: boolean;
   minutes: number; // in its current column
   since: string; // "waiting", "cooking" or "since ready"
+  onConflict: (order: Order) => void;
 }
 
-function OrderCard({ order, isNew, minutes, since }: OrderCardProps) {
+function OrderCard({ order, isNew, minutes, since, onConflict }: OrderCardProps) {
   // Ready orders are waiting on the customer, not the kitchen: never "late".
   const late = since !== 'since ready' && minutes >= LATE_AFTER_MINUTES;
 
@@ -103,6 +107,8 @@ function OrderCard({ order, isNew, minutes, since }: OrderCardProps) {
           </li>
         ))}
       </ul>
+
+      <CardActions order={order} onConflict={onConflict} />
     </article>
   );
 }
