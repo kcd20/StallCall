@@ -29,3 +29,29 @@ body {
   font-size: 1.25rem;
   color: var(--color-ink-muted);
 }
+
+/* Temporary component preview, removed with the placeholder page. */
+.preview {
+  box-sizing: border-box;
+  /* Never wider than the screen (minus the page padding), so rows wrap. */
+  max-width: min(26rem, calc(100vw - 3rem));
+  margin-top: 2rem;
+  padding: 1.25rem;
+  display: grid;
+  gap: 1rem;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: var(--radius-card);
+  text-align: left;
+}
+
+.row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 0.75rem;
+}
+
+.row.dish {
+  justify-content: space-between;
+}
