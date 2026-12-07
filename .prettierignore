@@ -3,3 +3,6 @@ coverage
 node_modules
 package-lock.json
 **/generated
+
+# Docs are kept out of commits, so CI never sees the local versions.
+*.md
