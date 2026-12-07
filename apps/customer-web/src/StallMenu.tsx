@@ -1,6 +1,7 @@
 import { useQuery } from '@tanstack/react-query';
 import { AddButton, Button, WaitBadge } from '@stallcall/ui';
-import { Link, useParams } from 'react-router';
+import { useParams } from 'react-router';
+import { BackLink } from './BackLink.tsx';
 import { ApiError, fetchStall, type Dish, type StallDetail } from './api.ts';
 import { itemCount, MAX_QUANTITY, quantityOf, totalCents } from './cart/cart.ts';
 import { useCart } from './cart/useCart.ts';
@@ -22,7 +23,7 @@ export function StallMenu() {
       return (
         <Message title="Stall not found">
           <p>It may have moved or closed down.</p>
-          <BackLink />
+          <BackLink to="/" label="Back to stalls" />
         </Message>
       );
     }
@@ -43,7 +44,7 @@ function Menu({ stall }: { stall: StallDetail }) {
   return (
     <>
       <header className={styles.header}>
-        <BackLink />
+        <BackLink to="/" label="Back to stalls" />
         <h1 className={styles.name}>{stall.name}</h1>
         <p className={styles.meta}>
           {stall.stallNumber} · {stall.cuisine}
@@ -137,14 +138,6 @@ function CartBar({ stallId }: { stallId: string }) {
         </div>
       )}
     </div>
-  );
-}
-
-function BackLink() {
-  return (
-    <Link to="/" className={styles.back} aria-label="Back to stalls">
-      <span aria-hidden="true">‹</span>
-    </Link>
   );
 }
 
