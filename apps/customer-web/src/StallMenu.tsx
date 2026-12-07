@@ -89,17 +89,26 @@ function DishRow({ dish, stall }: { dish: Dish; stall: StallDetail }) {
   } else if (!stall.isOpen) {
     action = null; // nothing to press while the stall is closed
   } else if (quantity > 0) {
-    // Same spot as the + button, now showing how many are in the order.
+    // Once the dish is in the order, the + grows into a − 2 + stepper.
     action = (
-      <button
-        type="button"
-        className={styles.quantity}
-        onClick={add}
-        disabled={quantity >= MAX_QUANTITY}
-        aria-label={`Add another ${dish.name}, ${quantity} in order`}
-      >
-        <span aria-hidden="true">{quantity}</span>
-      </button>
+      <div className={styles.stepper}>
+        <button
+          type="button"
+          onClick={() => dispatch({ type: 'decrease', dishId: dish.id })}
+          aria-label={quantity === 1 ? `Remove ${dish.name}` : `One less ${dish.name}`}
+        >
+          <span aria-hidden="true">−</span>
+        </button>
+        <span className={styles.stepperCount}>{quantity}</span>
+        <button
+          type="button"
+          onClick={add}
+          disabled={quantity >= MAX_QUANTITY}
+          aria-label={`One more ${dish.name}`}
+        >
+          <span aria-hidden="true">+</span>
+        </button>
+      </div>
     );
   } else {
     action = <AddButton label={`Add ${dish.name}`} onClick={add} />;

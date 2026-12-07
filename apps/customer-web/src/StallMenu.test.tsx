@@ -42,21 +42,35 @@ describe('StallMenu', () => {
     expect(orderBar()).toHaveAttribute('href', '/order');
   });
 
-  it('shows the quantity on the button once a dish is in the order', async () => {
+  it('turns + into a stepper showing the quantity once a dish is in the order', async () => {
     serveStall(makeStall());
     const user = userEvent.setup();
     renderApp(`/stalls/${STALL_ID}`);
 
     await user.click(await screen.findByRole('button', { name: 'Add Steamed Chicken Rice' }));
-    await user.click(
-      screen.getByRole('button', { name: 'Add another Steamed Chicken Rice, 1 in order' }),
-    );
+    await user.click(screen.getByRole('button', { name: 'One more Steamed Chicken Rice' }));
 
     const rice = screen.getByRole('article', { name: 'Steamed Chicken Rice' });
-    expect(within(rice).getByRole('button')).toHaveAccessibleName(
-      'Add another Steamed Chicken Rice, 2 in order',
-    );
-    expect(orderBar()).toHaveAccessibleName(/2 items/);
+    expect(rice).toHaveTextContent('2');
+    expect(
+      within(rice).getByRole('button', { name: 'One less Steamed Chicken Rice' }),
+    ).toBeInTheDocument();
+    expect(orderBar()).toHaveAccessibleName('View order, 2 items, S$9.00');
+  });
+
+  it('steps the quantity back down, and removes the dish at 0', async () => {
+    serveStall(makeStall());
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}`);
+    await user.click(await screen.findByRole('button', { name: 'Add Steamed Chicken Rice' }));
+    await user.click(screen.getByRole('button', { name: 'One more Steamed Chicken Rice' }));
+
+    await user.click(screen.getByRole('button', { name: 'One less Steamed Chicken Rice' }));
+    expect(orderBar()).toHaveAccessibleName(/1 item,/);
+
+    await user.click(screen.getByRole('button', { name: 'Remove Steamed Chicken Rice' }));
+    expect(screen.getByRole('button', { name: 'Add Steamed Chicken Rice' })).toBeInTheDocument();
+    expect(orderBar()).not.toBeInTheDocument();
   });
 
   it('shows no order bar until something is added', async () => {

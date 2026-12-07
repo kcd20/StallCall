@@ -96,27 +96,43 @@
   font: 800 18px var(--font-display);
 }
 
-/* Same size and spot as the + button, in ink once the dish is in the order. */
-.quantity {
+/* Replaces the + button once the dish is in the order: − 2 + in ink. */
+.stepper {
+  height: 44px;
+  flex: none;
+  display: flex;
+  align-items: center;
+  border-radius: 22px;
+  background: var(--color-ink);
+  color: var(--color-bg);
+}
+
+.stepper button {
   width: 44px;
   height: 44px;
   padding: 0;
-  flex: none;
   border: none;
   border-radius: 50%;
-  background: var(--color-ink);
-  color: var(--color-bg);
-  font: 700 20px/1 var(--font-body);
+  background: none;
+  color: inherit;
+  font: 600 22px/1 var(--font-body);
   cursor: pointer;
 }
 
-.quantity:focus-visible {
-  outline: 3px solid var(--color-accent);
-  outline-offset: 3px;
+.stepper button:disabled {
+  opacity: 0.35;
+  cursor: not-allowed;
 }
 
-.quantity:disabled {
-  cursor: not-allowed;
+.stepper button:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.stepperCount {
+  min-width: 16px;
+  text-align: center;
+  font: 700 18px var(--font-body);
 }
 
 .soldOut {
