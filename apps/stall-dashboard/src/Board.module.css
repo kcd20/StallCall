@@ -1,0 +1,54 @@
+/* Live orders board, following screen T1 of the design. */
+
+.loading {
+  padding: 64px 0;
+  text-align: center;
+  color: var(--color-ink-muted);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+  padding-bottom: 20px;
+}
+
+.header h1 {
+  margin: 0;
+  font: 800 28px/1.1 var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.header p {
+  margin: 4px 0 0;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--color-ink-muted);
+}
+
+.switch {
+  height: 44px;
+  padding: 0 18px;
+  display: inline-flex;
+  align-items: center;
+  flex: none;
+  border-radius: 22px;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  color: inherit;
+  font-weight: 700;
+  font-size: 15px;
+  text-decoration: none;
+}
+
+.switch:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.placeholder {
+  padding: 64px 0;
+  text-align: center;
+  color: var(--color-ink-muted);
+}

@@ -1,7 +1,29 @@
 import react from '@vitejs/plugin-react';
-import { defineConfig } from 'vite';
+import { defineConfig } from 'vitest/config';
+
+// In development the browser only talks to Vite (port 5174), and Vite passes
+// /api/... requests on to the services. To the browser everything comes from
+// one origin, so there is no CORS to set up.
+//   /api/menu/stalls      → http://localhost:4001/stalls
+//   /api/order/orders/123 → http://localhost:4002/orders/123
+function proxyTo(prefix: string, target: string) {
+  return {
+    [prefix]: { target, rewrite: (path: string) => path.slice(prefix.length) },
+  };
+}
 
 export default defineConfig({
   plugins: [react()],
-  server: { port: 5174, strictPort: true },
+  server: {
+    port: 5174,
+    strictPort: true,
+    proxy: {
+      ...proxyTo('/api/menu', 'http://localhost:4001'),
+      ...proxyTo('/api/order', 'http://localhost:4002'),
+    },
+  },
+  test: {
+    environment: 'jsdom',
+    setupFiles: ['./src/test-setup.ts'],
+  },
 });

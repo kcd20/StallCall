@@ -1,31 +1,22 @@
-import { Button, StatusPill, WaitBadge } from '@stallcall/ui';
+import { Navigate, Route, Routes } from 'react-router';
+import { Board } from './Board.tsx';
+import { getSavedStallId } from './saved-stall.ts';
+import { StallPicker } from './StallPicker.tsx';
 
-// Temporary preview of the shared components with hard-coded sample data.
-// Replaced by the real order queue once the order API exists.
 export default function App() {
   return (
-    <main className="placeholder">
-      <h1>StallCall</h1>
-      <p>Stall Dashboard</p>
-
-      <section className="preview" aria-label="Component preview">
-        <div className="row">
-          <strong>Order #A042</strong>
-          <StatusPill status="RECEIVED" />
-          <WaitBadge minutes={12} busy />
-        </div>
-
-        <div className="row">
-          <Button>Start preparing</Button>
-          <Button variant="secondary">Cancel order</Button>
-        </div>
-
-        <div className="row">
-          <StatusPill status="PENDING_PAYMENT" />
-          <StatusPill status="COLLECTED" />
-          <StatusPill status="CANCELLED" />
-        </div>
-      </section>
+    <main className="page">
+      <Routes>
+        <Route path="/" element={<Home />} />
+        <Route path="/choose" element={<StallPicker />} />
+        <Route path="/stalls/:stallId" element={<Board />} />
+      </Routes>
     </main>
   );
+}
+
+// Straight to this tablet's stall if it has one; otherwise ask.
+function Home() {
+  const stallId = getSavedStallId();
+  return <Navigate to={stallId ? `/stalls/${stallId}` : '/choose'} replace />;
 }
