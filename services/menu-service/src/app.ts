@@ -9,11 +9,17 @@ import {
 } from 'fastify-type-provider-zod';
 import type { MenuStore } from './menu-store.js';
 import {
+  CreateDishBodySchema,
+  DishParamsSchema,
+  DishSchema,
   ErrorSchema,
   HealthSchema,
   StallDetailSchema,
   StallListSchema,
   StallParamsSchema,
+  StallSummarySchema,
+  UpdateDishBodySchema,
+  UpdateStallBodySchema,
 } from './schemas.js';
 
 export const SERVICE_NAME = 'menu-service';
@@ -80,13 +86,71 @@ function routes(store: MenuStore): FastifyPluginAsyncZod {
       async (request, reply) => {
         // request.params.id is typed as string, and already checked.
         const stall = await store.getStall(request.params.id);
-        if (!stall) {
-          return reply
-            .code(404)
-            .send({ statusCode: 404, error: 'Not Found', message: 'Stall not found' });
-        }
+        if (!stall) return reply.code(404).send(notFound('Stall not found'));
         return stall;
       },
     );
+
+    // TODO(auth): these write routes are open to anyone. Restrict them to the
+    // stall's owner once authentication exists.
+
+    app.patch(
+      '/stalls/:id',
+      {
+        schema: {
+          tags: ['stalls'],
+          summary: 'Open or close a stall, or change its average prep time',
+          params: StallParamsSchema,
+          body: UpdateStallBodySchema,
+          response: { 200: StallSummarySchema, 400: ErrorSchema, 404: ErrorSchema },
+        },
+      },
+      async (request, reply) => {
+        const stall = await store.updateStall(request.params.id, request.body);
+        if (!stall) return reply.code(404).send(notFound('Stall not found'));
+        return stall;
+      },
+    );
+
+    app.post(
+      '/stalls/:id/dishes',
+      {
+        schema: {
+          tags: ['dishes'],
+          summary: "Add a dish to a stall's menu",
+          params: StallParamsSchema,
+          body: CreateDishBodySchema,
+          response: { 201: DishSchema, 400: ErrorSchema, 404: ErrorSchema },
+        },
+      },
+      async (request, reply) => {
+        const dish = await store.createDish(request.params.id, request.body);
+        if (!dish) return reply.code(404).send(notFound('Stall not found'));
+        // 201 Created: a new resource now exists.
+        return reply.code(201).send(dish);
+      },
+    );
+
+    app.patch(
+      '/dishes/:id',
+      {
+        schema: {
+          tags: ['dishes'],
+          summary: "Change a dish's price or availability",
+          params: DishParamsSchema,
+          body: UpdateDishBodySchema,
+          response: { 200: DishSchema, 400: ErrorSchema, 404: ErrorSchema },
+        },
+      },
+      async (request, reply) => {
+        const dish = await store.updateDish(request.params.id, request.body);
+        if (!dish) return reply.code(404).send(notFound('Dish not found'));
+        return dish;
+      },
+    );
   };
+}
+
+function notFound(message: string) {
+  return { statusCode: 404, error: 'Not Found', message };
 }

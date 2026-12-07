@@ -1,14 +1,25 @@
 import type { Db } from './db.js';
+import { Prisma } from './generated/prisma/client.js';
 // The API shapes come from the Zod schemas, not from Prisma, so adding a
 // database column never changes the API by accident.
-import type { StallDetail, StallSummary } from './schemas.js';
+import type {
+  CreateDishBody,
+  Dish,
+  StallDetail,
+  StallSummary,
+  UpdateDishBody,
+  UpdateStallBody,
+} from './schemas.js';
 
 // Everything the routes need from the database. Routes depend on this
 // interface, so tests can pass an in-memory fake instead of Postgres.
+// Methods return null when the stall or dish doesn't exist.
 export interface MenuStore {
   listStalls(): Promise<StallSummary[]>;
-  // null when no stall has this id.
   getStall(id: string): Promise<StallDetail | null>;
+  updateStall(id: string, changes: UpdateStallBody): Promise<StallSummary | null>;
+  createDish(stallId: string, dish: CreateDishBody): Promise<Dish | null>;
+  updateDish(id: string, changes: UpdateDishBody): Promise<Dish | null>;
 }
 
 const stallSummaryFields = {
@@ -30,6 +41,36 @@ const dishFields = {
   imageUrl: true,
 } as const;
 
+// Prisma error codes (https://www.prisma.io/docs/orm/reference/error-reference):
+// P2025: the row to update doesn't exist.
+// P2003: a foreign key points nowhere, e.g. a dish for a stall that doesn't exist.
+function isMissingRow(err: unknown): boolean {
+  return (
+    err instanceof Prisma.PrismaClientKnownRequestError &&
+    (err.code === 'P2025' || err.code === 'P2003')
+  );
+}
+
+// Runs a write and turns "row not found" into null; other errors still throw.
+async function nullIfMissing<T>(write: Promise<T>): Promise<T | null> {
+  try {
+    return await write;
+  } catch (err) {
+    if (isMissingRow(err)) return null;
+    throw err;
+  }
+}
+
+// Zod marks unsent fields as undefined; drop them so Prisma leaves those
+// columns alone.
+type DefinedOnly<T> = { [K in keyof T]?: Exclude<T[K], undefined> };
+
+function definedOnly<T extends object>(changes: T): DefinedOnly<T> {
+  return Object.fromEntries(
+    Object.entries(changes).filter(([, value]) => value !== undefined),
+  ) as DefinedOnly<T>;
+}
+
 export function createPrismaMenuStore(db: Db): MenuStore {
   return {
     listStalls: () =>
@@ -47,5 +88,18 @@ export function createPrismaMenuStore(db: Db): MenuStore {
           dishes: { select: dishFields, orderBy: { name: 'asc' } },
         },
       }),
+
+    updateStall: (id, changes) =>
+      nullIfMissing(
+        db.stall.update({ where: { id }, data: definedOnly(changes), select: stallSummaryFields }),
+      ),
+
+    createDish: (stallId, dish) =>
+      nullIfMissing(db.dish.create({ data: { ...dish, stallId }, select: dishFields })),
+
+    updateDish: (id, changes) =>
+      nullIfMissing(
+        db.dish.update({ where: { id }, data: definedOnly(changes), select: dishFields }),
+      ),
   };
 }

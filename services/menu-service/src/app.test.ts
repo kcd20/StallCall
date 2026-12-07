@@ -34,14 +34,43 @@ const laksa: StallDetail = {
   dishes: [],
 };
 
-// An in-memory stand-in for Postgres: same interface, fixed data.
-function fakeStore(stalls: StallDetail[]): MenuStore {
+// An in-memory stand-in for Postgres: same interface, data in an array.
+function fakeStore(initial: StallDetail[]): MenuStore {
+  // Deep copy, so writes in one test never change the fixtures above.
+  const stalls = structuredClone(initial);
+  const summary = ({ dishes, ...rest }: StallDetail) => rest;
+  const findStall = (id: string) => stalls.find((stall) => stall.id === id);
+  const findDish = (id: string) =>
+    stalls.flatMap((stall) => stall.dishes).find((dish) => dish.id === id);
+
   return {
     // The list endpoint returns stalls without their dishes.
-    listStalls: async () => stalls.map(({ dishes, ...summary }) => summary),
-    getStall: async (id) => stalls.find((stall) => stall.id === id) ?? null,
+    listStalls: async () => stalls.map(summary),
+    getStall: async (id) => findStall(id) ?? null,
+    updateStall: async (id, changes) => {
+      const stall = findStall(id);
+      if (!stall) return null;
+      Object.assign(stall, changes);
+      return summary(stall);
+    },
+    createDish: async (stallId, input) => {
+      const stall = findStall(stallId);
+      if (!stall) return null;
+      const dish = { id: crypto.randomUUID(), ...input };
+      stall.dishes.push(dish);
+      return dish;
+    },
+    updateDish: async (id, changes) => {
+      const dish = findDish(id);
+      if (!dish) return null;
+      Object.assign(dish, changes);
+      return dish;
+    },
   };
 }
+
+const UNKNOWN_ID = '6f1c2a4e-0000-4000-8000-000000000999';
+const chickenRiceDish = chickenRice.dishes[0]!;
 
 describe('GET /health', () => {
   const app = buildApp({ store: fakeStore([]) });
@@ -90,10 +119,7 @@ describe('GET /stalls/:id', () => {
   });
 
   it('returns 404 for an unknown stall', async () => {
-    const res = await app.inject({
-      method: 'GET',
-      url: '/stalls/6f1c2a4e-0000-4000-8000-000000000999',
-    });
+    const res = await app.inject({ method: 'GET', url: `/stalls/${UNKNOWN_ID}` });
 
     expect(res.statusCode).toBe(404);
     expect(res.json()).toMatchObject({ error: 'Not Found', message: 'Stall not found' });
@@ -104,6 +130,147 @@ describe('GET /stalls/:id', () => {
 
     expect(res.statusCode).toBe(400);
     expect(res.json()).toMatchObject({ error: 'Bad Request' });
+  });
+});
+
+describe('PATCH /stalls/:id', () => {
+  const app = buildApp({ store: fakeStore([chickenRice, laksa]) });
+  afterAll(() => app.close());
+
+  it('closes a stall, and the change is visible afterwards', async () => {
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/stalls/${chickenRice.id}`,
+      payload: { isOpen: false },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ isOpen: false, avgPrepMinutes: 5 });
+    const after = await app.inject({ method: 'GET', url: `/stalls/${chickenRice.id}` });
+    expect(after.json().isOpen).toBe(false);
+  });
+
+  it('returns 404 for an unknown stall', async () => {
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/stalls/${UNKNOWN_ID}`,
+      payload: { isOpen: true },
+    });
+
+    expect(res.statusCode).toBe(404);
+  });
+
+  it.each([
+    ['an empty body', {}],
+    ['only unknown fields', { open: true }],
+    ['a prep time of 0', { avgPrepMinutes: 0 }],
+    ['a non-whole prep time', { avgPrepMinutes: 2.5 }],
+    ['the wrong type', { isOpen: 'yes' }],
+  ])('returns 400 for %s', async (_label, payload) => {
+    const res = await app.inject({ method: 'PATCH', url: `/stalls/${chickenRice.id}`, payload });
+
+    expect(res.statusCode).toBe(400);
+  });
+});
+
+describe('POST /stalls/:id/dishes', () => {
+  const app = buildApp({ store: fakeStore([chickenRice, laksa]) });
+  afterAll(() => app.close());
+
+  it('creates a dish with defaults filled in', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/stalls/${laksa.id}/dishes`,
+      payload: { name: '  Laksa  ', priceCents: 600 },
+    });
+
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toEqual({
+      id: expect.any(String),
+      name: 'Laksa', // trimmed
+      description: '',
+      priceCents: 600,
+      isAvailable: true,
+      imageUrl: null,
+    });
+    const stall = await app.inject({ method: 'GET', url: `/stalls/${laksa.id}` });
+    expect(stall.json().dishes).toHaveLength(1);
+  });
+
+  it('returns 404 for an unknown stall', async () => {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/stalls/${UNKNOWN_ID}/dishes`,
+      payload: { name: 'Laksa', priceCents: 600 },
+    });
+
+    expect(res.statusCode).toBe(404);
+  });
+
+  it.each([
+    ['a missing price', { name: 'Laksa' }],
+    ['a price in dollars instead of cents', { name: 'Laksa', priceCents: 6.5 }],
+    ['a zero price', { name: 'Laksa', priceCents: 0 }],
+    ['a blank name', { name: '   ', priceCents: 600 }],
+    ['an invalid image URL', { name: 'Laksa', priceCents: 600, imageUrl: 'not a url' }],
+  ])('returns 400 for %s', async (_label, payload) => {
+    const res = await app.inject({
+      method: 'POST',
+      url: `/stalls/${laksa.id}/dishes`,
+      payload,
+    });
+
+    expect(res.statusCode).toBe(400);
+  });
+});
+
+describe('PATCH /dishes/:id', () => {
+  const app = buildApp({ store: fakeStore([chickenRice, laksa]) });
+  afterAll(() => app.close());
+
+  it('changes the price and keeps the other fields', async () => {
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/dishes/${chickenRiceDish.id}`,
+      payload: { priceCents: 500 },
+    });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ ...chickenRiceDish, priceCents: 500 });
+  });
+
+  it('marks a dish sold out', async () => {
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/dishes/${chickenRiceDish.id}`,
+      payload: { isAvailable: false },
+    });
+
+    expect(res.json().isAvailable).toBe(false);
+  });
+
+  it('returns 404 for an unknown dish', async () => {
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/dishes/${UNKNOWN_ID}`,
+      payload: { priceCents: 500 },
+    });
+
+    expect(res.statusCode).toBe(404);
+  });
+
+  it.each([
+    ['an empty body', {}],
+    ['a negative price', { priceCents: -100 }],
+    ['a field that cannot be changed here', { name: 'New name' }],
+  ])('returns 400 for %s', async (_label, payload) => {
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/dishes/${chickenRiceDish.id}`,
+      payload,
+    });
+
+    expect(res.statusCode).toBe(400);
   });
 });
 
