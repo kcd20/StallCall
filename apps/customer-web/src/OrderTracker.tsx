@@ -5,6 +5,7 @@ import { useParams } from 'react-router';
 import { ApiError, fetchOrder, fetchStall, type Order, type StallDetail } from './api.ts';
 import { BackLink } from './BackLink.tsx';
 import { Message } from './Message.tsx';
+import { OfflineBanner } from './OfflineBanner.tsx';
 import { formatPrice } from './money.ts';
 import { isFinal, pollInterval, STEPS, stepState, type Step } from './order-progress.ts';
 import styles from './OrderTracker.module.css';
@@ -80,12 +81,7 @@ function Tracker({ order, stall, offline, updatedAt }: TrackerProps) {
 
   return (
     <div className={styles.tracker}>
-      {offline && (
-        <div className={styles.offline} role="alert">
-          <strong>Connection lost. Reconnecting…</strong>
-          <span>Last update {formatTime(updatedAt)}. Your order is safe.</span>
-        </div>
-      )}
+      {offline && <OfflineBanner updatedAt={updatedAt} what="Your order is" />}
 
       <header className={styles.header}>
         <BackLink to="/" label="Close" icon="×" />
@@ -193,9 +189,4 @@ function describe(status: OrderStatus, stall: StallDetail | undefined) {
         sub: 'Ask the stall if you weren’t expecting this.',
       };
   }
-}
-
-// e.g. "12:19 pm", in the phone's own time zone.
-function formatTime(timestamp: number): string {
-  return new Date(timestamp).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
 }

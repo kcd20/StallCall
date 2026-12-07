@@ -1,0 +1,145 @@
+/* One checkout's orders, one card per stall. */
+
+.page {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.loading {
+  padding: 64px 0;
+  text-align: center;
+  color: var(--color-ink-muted);
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.header h1 {
+  margin: 0;
+  font: 800 24px/1.1 var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.header p {
+  margin: 2px 0 0;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--color-ink-muted);
+}
+
+.summary {
+  margin: 4px 0;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--color-ink-muted);
+}
+
+.orders {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 18px 20px;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 24px;
+}
+
+.card[data-status='READY'] {
+  border: 2px solid var(--color-ready);
+}
+
+.card[data-status='COLLECTED'],
+.card[data-status='CANCELLED'] {
+  opacity: 0.6;
+}
+
+.cardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.cardTop h2 {
+  margin: 0;
+  font: 700 17px/1.2 var(--font-body);
+}
+
+.meta {
+  margin: 0;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.meta b {
+  font: 800 18px var(--font-display);
+  color: var(--color-ink);
+}
+
+.ready {
+  margin: 0;
+  padding: 10px 14px;
+  border-radius: 14px;
+  background: var(--color-ready-soft);
+  color: var(--color-ready-ink);
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  font-size: 15px;
+  color: var(--color-ink-muted);
+}
+
+.cardBottom {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-top: 8px;
+  border-top: 1px solid var(--color-line);
+}
+
+.total {
+  font: 800 17px var(--font-display);
+}
+
+.track {
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--color-accent-ink);
+  text-decoration: none;
+}
+
+.foot {
+  margin: 8px 0 0;
+  text-align: center;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

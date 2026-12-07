@@ -1,0 +1,134 @@
+import { useQuery } from '@tanstack/react-query';
+import { Button, StatusPill } from '@stallcall/ui';
+import { Link, useParams } from 'react-router';
+import { ApiError, fetchCheckout, fetchStalls, type Order, type Stall } from './api.ts';
+import { BackLink } from './BackLink.tsx';
+import { Message } from './Message.tsx';
+import { formatPrice } from './money.ts';
+import { OfflineBanner } from './OfflineBanner.tsx';
+import { checkoutPollInterval, isFinal } from './order-progress.ts';
+import styles from './CheckoutTracker.module.css';
+
+// Follows every stall's order from one checkout, at /checkouts/:checkoutId.
+// Asks order-service again every few seconds until all of them are final.
+export function CheckoutTracker() {
+  const { checkoutId = '' } = useParams();
+  const checkout = useQuery({
+    queryKey: ['checkout', checkoutId],
+    queryFn: () => fetchCheckout(checkoutId),
+    refetchInterval: (query) =>
+      checkoutPollInterval(query.state.data?.orders.map((order) => order.status)),
+  });
+  // Stall names and numbers, usually cached from the stall list already.
+  const stalls = useQuery({ queryKey: ['stalls'], queryFn: fetchStalls });
+
+  if (checkout.isPending) {
+    return (
+      <p role="status" className={styles.loading}>
+        Loading your orders…
+      </p>
+    );
+  }
+
+  if (!checkout.data) {
+    const status = checkout.error instanceof ApiError ? checkout.error.status : null;
+    if (status === 400 || status === 404) {
+      return (
+        <Message title="Orders not found">
+          <p>Check the link, or ask the stalls.</p>
+          <BackLink to="/" label="Back to stalls" />
+        </Message>
+      );
+    }
+    return (
+      <Message title="Couldn’t load your orders" alert>
+        <p>Your orders are safe. Check your connection and try again.</p>
+        <Button
+          variant="secondary"
+          onClick={() => checkout.refetch()}
+          disabled={checkout.isFetching}
+        >
+          {checkout.isFetching ? 'Retrying…' : 'Retry'}
+        </Button>
+      </Message>
+    );
+  }
+
+  const { orders, totalCents } = checkout.data;
+  const readyCount = orders.filter((order) => order.status === 'READY').length;
+  const findStall = (id: string) => stalls.data?.find((stall) => stall.id === id);
+
+  return (
+    <div className={styles.page}>
+      {checkout.isError && (
+        <OfflineBanner updatedAt={checkout.dataUpdatedAt} what="Your orders are" />
+      )}
+
+      <header className={styles.header}>
+        <BackLink to="/" label="Close" icon="×" />
+        <div>
+          <h1>Your orders</h1>
+          <p>
+            {orders.length === 1 ? '1 stall' : `${orders.length} stalls`} · Total{' '}
+            {formatPrice(totalCents)}
+          </p>
+        </div>
+      </header>
+
+      <p className={styles.summary} aria-live="polite">
+        {readyCount > 0
+          ? `${readyCount} of ${orders.length} ready to collect`
+          : 'Collect each order at its stall when it’s ready.'}
+      </p>
+
+      <ul className={styles.orders}>
+        {orders.map((order) => (
+          <li key={order.id}>
+            <StallOrderCard order={order} stall={findStall(order.stallId)} />
+          </li>
+        ))}
+      </ul>
+
+      {!orders.every((order) => isFinal(order.status)) && (
+        <p className={styles.foot}>This page updates by itself. Keep it open.</p>
+      )}
+    </div>
+  );
+}
+
+function StallOrderCard({ order, stall }: { order: Order; stall: Stall | undefined }) {
+  const name = stall?.name ?? 'Stall';
+
+  return (
+    <article className={styles.card} data-status={order.status} aria-label={name}>
+      <div className={styles.cardTop}>
+        <h2>{name}</h2>
+        <StatusPill status={order.status} />
+      </div>
+      <p className={styles.meta}>
+        Order <b>{order.orderNumber}</b>
+        {stall && ` · ${stall.stallNumber}`}
+      </p>
+
+      {order.status === 'READY' && (
+        <p className={styles.ready}>Ready! Collect at {stall?.stallNumber ?? 'the stall'}</p>
+      )}
+
+      <ul className={styles.items}>
+        {order.items.map((item) => (
+          <li key={item.id}>
+            {item.quantity}× {item.dishName}
+          </li>
+        ))}
+      </ul>
+
+      <div className={styles.cardBottom}>
+        <span className={styles.total}>{formatPrice(order.totalCents)}</span>
+        <Link to={`/orders/${order.id}`} className={styles.track}>
+          Details <span aria-hidden="true">›</span>
+          <span className={styles.srOnly}> for {name}</span>
+        </Link>
+      </div>
+    </article>
+  );
+}

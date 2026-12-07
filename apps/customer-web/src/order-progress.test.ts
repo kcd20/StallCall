@@ -1,5 +1,11 @@
 import { describe, expect, it } from 'vitest';
-import { isFinal, POLL_INTERVAL_MS, pollInterval, stepState } from './order-progress.ts';
+import {
+  checkoutPollInterval,
+  isFinal,
+  POLL_INTERVAL_MS,
+  pollInterval,
+  stepState,
+} from './order-progress.ts';
 
 describe('pollInterval', () => {
   it.each(['PENDING_PAYMENT', 'RECEIVED', 'PREPARING', 'READY'] as const)(
@@ -16,6 +22,20 @@ describe('pollInterval', () => {
 
   it('polls before the first answer arrives', () => {
     expect(pollInterval(undefined)).toBe(POLL_INTERVAL_MS);
+  });
+});
+
+describe('checkoutPollInterval', () => {
+  it('keeps polling while any order is still in progress', () => {
+    expect(checkoutPollInterval(['COLLECTED', 'PREPARING'])).toBe(POLL_INTERVAL_MS);
+  });
+
+  it('stops once every order is collected or cancelled', () => {
+    expect(checkoutPollInterval(['COLLECTED', 'CANCELLED'])).toBe(false);
+  });
+
+  it('polls before the first answer arrives', () => {
+    expect(checkoutPollInterval(undefined)).toBe(POLL_INTERVAL_MS);
   });
 });
 

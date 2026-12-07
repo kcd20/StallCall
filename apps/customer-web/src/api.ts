@@ -42,6 +42,7 @@ export interface OrderItem {
 
 export interface Order {
   id: string;
+  checkoutId: string | null; // the checkout it was placed in, if any
   orderNumber: string; // "A001"
   stallId: string;
   customerName: string;
@@ -50,6 +51,14 @@ export interface Order {
   createdAt: string; // ISO 8601, UTC
   updatedAt: string;
   items: OrderItem[];
+}
+
+// Several stalls' orders, placed and paid for together.
+export interface Checkout {
+  id: string;
+  totalCents: number; // what the customer pays: the sum of its orders
+  createdAt: string;
+  orders: Order[]; // one per stall
 }
 
 // What POST /orders takes. No total: the server works that out.
@@ -98,4 +107,8 @@ export function placeOrder(order: NewOrder): Promise<Order> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(order),
   });
+}
+
+export function fetchCheckout(id: string): Promise<Checkout> {
+  return requestJson<Checkout>(`${ORDER_API}/checkouts/${encodeURIComponent(id)}`);
 }

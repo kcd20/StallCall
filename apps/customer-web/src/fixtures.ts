@@ -1,9 +1,11 @@
 // Sample data for tests, shaped like real API responses.
-import type { Dish, Order, StallDetail } from './api.ts';
+import type { Checkout, Dish, Order, StallDetail } from './api.ts';
 import type { Cart } from './cart/cart.ts';
 
 export const STALL_ID = '6f1c2a4e-0000-4000-8000-000000000001';
 export const ORDER_ID = '6f1c2a4e-0000-4000-8000-0000000000f1';
+export const LAKSA_STALL_ID = '6f1c2a4e-0000-4000-8000-000000000002';
+export const CHECKOUT_ID = '6f1c2a4e-0000-4000-8000-0000000000c1';
 
 export function makeDish(overrides: Partial<Dish> = {}): Dish {
   return {
@@ -48,6 +50,7 @@ export function makeCart(): Cart {
 export function makeOrder(overrides: Partial<Order> = {}): Order {
   return {
     id: ORDER_ID,
+    checkoutId: null,
     orderNumber: 'A001',
     stallId: STALL_ID,
     customerName: 'Mei Ling',
@@ -74,5 +77,36 @@ export function makeOrder(overrides: Partial<Order> = {}): Order {
       },
     ],
     ...overrides,
+  };
+}
+
+// Two stalls in one checkout: chicken rice (S$14.00) + laksa (S$6.50) = S$20.50.
+export function makeCheckout(
+  statuses: [Order['status'], Order['status']] = ['RECEIVED', 'RECEIVED'],
+): Checkout {
+  const rice = makeOrder({ checkoutId: CHECKOUT_ID, status: statuses[0] });
+  const laksa = makeOrder({
+    id: '6f1c2a4e-0000-4000-8000-0000000000f2',
+    checkoutId: CHECKOUT_ID,
+    orderNumber: 'A002',
+    stallId: LAKSA_STALL_ID,
+    status: statuses[1],
+    totalCents: 650,
+    items: [
+      {
+        id: crypto.randomUUID(),
+        dishId: 'dish-laksa',
+        dishName: 'Katong Laksa',
+        unitPriceCents: 650,
+        quantity: 1,
+        notes: '',
+      },
+    ],
+  });
+  return {
+    id: CHECKOUT_ID,
+    totalCents: 2050,
+    createdAt: '2026-12-07T04:12:00.000Z',
+    orders: [rice, laksa],
   };
 }

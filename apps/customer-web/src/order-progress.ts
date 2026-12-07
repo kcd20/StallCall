@@ -14,6 +14,11 @@ export function pollInterval(status: OrderStatus | undefined): number | false {
   return status && isFinal(status) ? false : POLL_INTERVAL_MS;
 }
 
+// The same for a checkout: keep asking until every stall's order is final.
+export function checkoutPollInterval(statuses: OrderStatus[] | undefined): number | false {
+  return statuses && statuses.every(isFinal) ? false : POLL_INTERVAL_MS;
+}
+
 export type StepState = 'done' | 'now' | 'todo';
 
 export const STEPS = ['RECEIVED', 'PREPARING', 'READY'] as const;

@@ -12,21 +12,6 @@
   color: var(--color-ink-muted);
 }
 
-.offline {
-  display: flex;
-  flex-direction: column;
-  gap: 2px;
-  padding: 12px 16px;
-  border-radius: 18px;
-  background: var(--color-ink);
-  color: var(--color-bg);
-  font-size: 13px;
-}
-
-.offline strong {
-  font-size: 15px;
-}
-
 .header {
   display: flex;
   align-items: center;
