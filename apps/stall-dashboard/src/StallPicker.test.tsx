@@ -7,6 +7,8 @@ import { jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
 
 const STALLS_URL = '/api/menu/stalls';
 const stallUrl = (id: string) => `/api/menu/stalls/${id}`;
+const ordersUrl = (id: string) => `/api/order/stalls/${id}/orders`;
+const noOrders = () => jsonResponse({ orders: [] });
 
 describe('choosing the stall', () => {
   it('asks which stall the tablet is for on first use', async () => {
@@ -26,6 +28,7 @@ describe('choosing the stall', () => {
     mockFetch({
       [STALLS_URL]: () => jsonResponse({ stalls: [makeStall(), laksaStall()] }),
       [stallUrl(LAKSA_STALL_ID)]: () => jsonResponse(laksaStall()),
+      [ordersUrl(LAKSA_STALL_ID)]: noOrders,
     });
     const user = userEvent.setup();
     renderApp('/');
@@ -39,7 +42,10 @@ describe('choosing the stall', () => {
 
   it('goes straight to the remembered stall next time', async () => {
     saveStallId(STALL_ID);
-    mockFetch({ [stallUrl(STALL_ID)]: () => jsonResponse(makeStall()) });
+    mockFetch({
+      [stallUrl(STALL_ID)]: () => jsonResponse(makeStall()),
+      [ordersUrl(STALL_ID)]: noOrders,
+    });
 
     renderApp('/');
 
@@ -52,6 +58,8 @@ describe('choosing the stall', () => {
       [STALLS_URL]: () => jsonResponse({ stalls: [makeStall(), laksaStall()] }),
       [stallUrl(STALL_ID)]: () => jsonResponse(makeStall()),
       [stallUrl(LAKSA_STALL_ID)]: () => jsonResponse(laksaStall()),
+      [ordersUrl(STALL_ID)]: noOrders,
+      [ordersUrl(LAKSA_STALL_ID)]: noOrders,
     });
     const user = userEvent.setup();
     renderApp('/');
@@ -65,7 +73,10 @@ describe('choosing the stall', () => {
 
   it('forgets a remembered stall that no longer exists', async () => {
     saveStallId(STALL_ID);
-    mockFetch({ [stallUrl(STALL_ID)]: () => jsonResponse({ message: 'Stall not found' }, 404) });
+    mockFetch({
+      [stallUrl(STALL_ID)]: () => jsonResponse({ message: 'Stall not found' }, 404),
+      [ordersUrl(STALL_ID)]: noOrders,
+    });
 
     renderApp('/');
 

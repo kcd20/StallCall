@@ -1,0 +1,203 @@
+/* The three order columns of the live board (screen T1 of the design). */
+
+.columns {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 18px;
+  align-items: start;
+}
+
+.columns[data-stale='true'] {
+  opacity: 0.7;
+}
+
+.column {
+  --tone: var(--color-accent);
+  --tone-ink: #fff;
+  min-height: 60vh;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border-radius: 26px;
+  background: var(--color-sunk);
+}
+
+.column[data-column='preparing'] {
+  --tone: var(--color-preparing);
+  --tone-ink: var(--color-ink);
+}
+
+.column[data-column='ready'] {
+  --tone: var(--color-ready);
+  --tone-ink: #fff;
+}
+
+.columnHeader {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 4px 6px 0;
+}
+
+.columnHeader h2 {
+  margin: 0;
+  font: 800 26px var(--font-display);
+}
+
+.dot {
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  background: var(--tone);
+}
+
+.count {
+  margin-left: auto;
+  min-width: 48px;
+  height: 48px;
+  padding: 0 8px;
+  box-sizing: border-box;
+  display: grid;
+  place-items: center;
+  border-radius: 24px;
+  background: var(--tone);
+  color: var(--tone-ink);
+  font: 800 24px var(--font-display);
+}
+
+.empty {
+  margin: 0;
+  height: 180px;
+  display: grid;
+  place-items: center;
+  border: 3px dashed var(--color-line);
+  border-radius: 22px;
+  font-weight: 700;
+  font-size: 18px;
+  color: var(--color-ink-muted);
+}
+
+.cards {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.card {
+  padding: 18px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+  border-radius: 22px;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+}
+
+/* New orders shout a little, so nobody misses one. */
+.card[data-new='true'] {
+  border: 3px solid var(--color-accent);
+  box-shadow: 0 14px 30px -10px oklch(0.57 0.19 32 / 0.5);
+}
+
+.cardTop {
+  display: flex;
+  align-items: flex-start;
+  gap: 12px;
+}
+
+.number {
+  font: 800 46px/0.95 var(--font-display);
+  letter-spacing: -0.03em;
+}
+
+.who {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+.newTag {
+  height: 26px;
+  padding: 0 10px;
+  display: flex;
+  align-items: center;
+  border-radius: 8px;
+  background: var(--color-accent);
+  color: #fff;
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: 0.06em;
+}
+
+.unpaid {
+  font-weight: 700;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.name {
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--color-ink-muted);
+}
+
+.age {
+  text-align: right;
+  display: flex;
+  flex-direction: column;
+}
+
+.ageValue {
+  font-weight: 800;
+  font-size: 22px;
+}
+
+.ageLabel {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.age[data-late='true'] .ageValue,
+.age[data-late='true'] .ageLabel {
+  color: var(--color-accent-ink);
+}
+
+.items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.items li {
+  display: flex;
+  gap: 12px;
+}
+
+.quantity {
+  min-width: 38px;
+  font: 800 22px/1.2 var(--font-body);
+}
+
+.dish {
+  display: block;
+  font: 700 21px/1.2 var(--font-body);
+}
+
+.notes {
+  display: block;
+  margin-top: 3px;
+  font: 800 17px/1.3 var(--font-body);
+  color: var(--color-accent-ink);
+}
