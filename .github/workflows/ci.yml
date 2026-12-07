@@ -16,5 +16,18 @@ jobs:
           cache: npm
 
       - run: npm ci
-      - run: npm run build
-      - run: npm test
+
+      # Fast checks first: they need no build and fail in seconds.
+      - name: Check formatting
+        run: npm run format:check
+      - name: Lint
+        run: npm run lint
+
+      # Build before typecheck: menu-service's typecheck needs the Prisma
+      # client that its build generates.
+      - name: Build
+        run: npm run build
+      - name: Typecheck
+        run: npm run typecheck
+      - name: Test
+        run: npm test
