@@ -29,6 +29,20 @@ export const CreateOrderBodySchema = z.object({
     .max(20),
 });
 
+export const UpdateStatusBodySchema = z.object({
+  status: OrderStatusSchema.describe('The status to move to; must be allowed from the current one'),
+});
+
+// --- URL params and query strings ---
+
+export const StallOrdersParamsSchema = z.object({
+  stallId: z.uuid().describe('Stall id (from menu-service)'),
+});
+
+export const StallOrdersQuerySchema = z.object({
+  status: OrderStatusSchema.optional().describe('Only orders with this status'),
+});
+
 // --- Responses ---
 
 export const OrderItemSchema = z.object({
@@ -52,6 +66,10 @@ export const OrderSchema = z.object({
   items: z.array(OrderItemSchema),
 });
 
+export const OrderListSchema = z.object({
+  orders: z.array(OrderSchema),
+});
+
 export const OrderParamsSchema = z.object({
   id: z.uuid().describe('Order id'),
 });
@@ -71,3 +89,4 @@ export const HealthSchema = z.object({
 // z.output: the shape after defaults (notes: '') are filled in.
 export type CreateOrderBody = z.output<typeof CreateOrderBodySchema>;
 export type Order = z.infer<typeof OrderSchema>;
+export type OrderStatus = z.infer<typeof OrderStatusSchema>;

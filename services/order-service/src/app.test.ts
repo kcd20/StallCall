@@ -24,6 +24,16 @@ function fakeStore(): OrderStore {
       return created;
     },
     getOrder: async (id) => orders.find((order) => order.id === id) ?? null,
+    listStallOrders: async (stallId, status) =>
+      orders
+        .filter((order) => order.stallId === stallId && (!status || order.status === status))
+        .reverse(), // newest first: later orders were pushed later
+    updateStatus: async (id, from, to) => {
+      const order = orders.find((o) => o.id === id);
+      if (!order || order.status !== from) return null; // same rule as the real store
+      order.status = to;
+      return { ...order };
+    },
   };
 }
 
@@ -146,6 +156,135 @@ describe('GET /orders/:id', () => {
     const res = await app.inject({ method: 'GET', url: '/orders/A001' });
 
     expect(res.statusCode).toBe(400);
+  });
+});
+
+// Helpers for the status tests below.
+type App = ReturnType<typeof buildApp>;
+
+async function placeOrder(app: App, overrides: Partial<typeof validOrder> = {}) {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/orders',
+    payload: { ...validOrder, ...overrides },
+  });
+  return res.json() as Order;
+}
+
+function setStatus(app: App, id: string, status: string) {
+  return app.inject({ method: 'PATCH', url: `/orders/${id}/status`, payload: { status } });
+}
+
+describe('GET /stalls/:stallId/orders', () => {
+  const OTHER_STALL = '6f1c2a4e-0000-4000-8000-000000000002';
+  const app = buildApp({ store: fakeStore() });
+  afterAll(() => app.close());
+
+  it("lists only that stall's orders, newest first", async () => {
+    const first = await placeOrder(app);
+    await placeOrder(app, { stallId: OTHER_STALL });
+    const second = await placeOrder(app);
+
+    const res = await app.inject({ method: 'GET', url: `/stalls/${STALL_ID}/orders` });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().orders.map((o: Order) => o.id)).toEqual([second.id, first.id]);
+  });
+
+  it('filters by status', async () => {
+    const received = await placeOrder(app);
+    await setStatus(app, received.id, 'RECEIVED');
+
+    const res = await app.inject({
+      method: 'GET',
+      url: `/stalls/${STALL_ID}/orders?status=RECEIVED`,
+    });
+
+    expect(res.json().orders.map((o: Order) => o.id)).toEqual([received.id]);
+  });
+
+  it('returns 400 for a status that does not exist', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: `/stalls/${STALL_ID}/orders?status=COOKING`,
+    });
+
+    expect(res.statusCode).toBe(400);
+  });
+});
+
+describe('PATCH /orders/:id/status', () => {
+  const app = buildApp({ store: fakeStore() });
+  afterAll(() => app.close());
+
+  it('walks an order through its whole happy path', async () => {
+    const order = await placeOrder(app);
+
+    for (const status of ['RECEIVED', 'PREPARING', 'READY', 'COLLECTED']) {
+      const res = await setStatus(app, order.id, status);
+      expect(res.statusCode).toBe(200);
+      expect(res.json().status).toBe(status);
+    }
+  });
+
+  it('returns 409 with a clear message for a jump the state machine forbids', async () => {
+    const order = await placeOrder(app);
+    await setStatus(app, order.id, 'RECEIVED');
+
+    const res = await setStatus(app, order.id, 'READY'); // skips PREPARING
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json()).toEqual({
+      statusCode: 409,
+      error: 'Conflict',
+      message: 'Cannot move an order from RECEIVED to READY; allowed next: PREPARING, CANCELLED',
+    });
+  });
+
+  it('leaves the order unchanged after a 409', async () => {
+    const order = await placeOrder(app);
+
+    await setStatus(app, order.id, 'COLLECTED');
+
+    const after = await app.inject({ method: 'GET', url: `/orders/${order.id}` });
+    expect(after.json().status).toBe('PENDING_PAYMENT');
+  });
+
+  it('returns 404 for an unknown order', async () => {
+    const res = await setStatus(app, UNKNOWN_ID, 'RECEIVED');
+
+    expect(res.statusCode).toBe(404);
+  });
+
+  it.each([
+    ['a status that does not exist', { status: 'COOKING' }],
+    ['no status', {}],
+  ])('returns 400 for %s', async (_label, payload) => {
+    const order = await placeOrder(app);
+
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/orders/${order.id}/status`,
+      payload,
+    });
+
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('returns 409 when someone else changed the status first', async () => {
+    // A store where another request always "wins" between our read and our
+    // write: getOrder still says RECEIVED, but the conditional update fails.
+    const store = fakeStore();
+    const racingApp = buildApp({
+      store: { ...store, updateStatus: async () => null },
+    });
+    const order = await placeOrder(racingApp);
+
+    const res = await setStatus(racingApp, order.id, 'RECEIVED');
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toMatch(/changed while updating/);
+    await racingApp.close();
   });
 });
 
