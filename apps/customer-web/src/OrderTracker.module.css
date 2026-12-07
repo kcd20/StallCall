@@ -1,0 +1,225 @@
+/* Order tracker, following screens C5a–C5c of the design. */
+
+.tracker {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.loading {
+  padding: 64px 0;
+  text-align: center;
+  color: var(--color-ink-muted);
+}
+
+.offline {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 12px 16px;
+  border-radius: 18px;
+  background: var(--color-ink);
+  color: var(--color-bg);
+  font-size: 13px;
+}
+
+.offline strong {
+  font-size: 15px;
+}
+
+.header {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.stallName {
+  margin: 0;
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.centre {
+  margin: 0;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.card {
+  margin: 0;
+  padding: 20px 22px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 28px;
+}
+
+.card[data-offline='true'] {
+  opacity: 0.85;
+}
+
+.cardTop {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}
+
+.orderNumber {
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.orderNumber b {
+  font: 800 22px var(--font-display);
+  color: var(--color-ink);
+}
+
+.eyebrow {
+  font-weight: 600;
+  font-size: 16px;
+  color: var(--color-ink-muted);
+}
+
+.big {
+  font: 800 56px/0.95 var(--font-display);
+  letter-spacing: -0.04em;
+}
+
+.sub {
+  margin-top: 6px;
+  font-weight: 500;
+  font-size: 15px;
+  line-height: 1.4;
+  color: var(--color-ink-muted);
+}
+
+/* Received → Preparing → Ready */
+.steps {
+  list-style: none;
+  gap: 0;
+}
+
+.step {
+  --tone: var(--color-received);
+  --soft: var(--color-received-soft);
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding-bottom: 24px;
+}
+
+.step:last-child {
+  padding-bottom: 0;
+}
+
+.step[data-step='PREPARING'] {
+  --tone: var(--color-preparing);
+  --soft: var(--color-preparing-soft);
+}
+
+.step[data-step='READY'] {
+  --tone: var(--color-ready);
+  --soft: var(--color-ready-soft);
+}
+
+/* The line joining one step to the next. */
+.step:not(:last-child)::after {
+  content: '';
+  position: absolute;
+  left: 17px;
+  top: 40px;
+  bottom: 4px;
+  width: 3px;
+  border-radius: 2px;
+  background: var(--color-line);
+}
+
+.step[data-state='done']:not(:last-child)::after {
+  background: var(--tone);
+}
+
+.mark {
+  width: 36px;
+  height: 36px;
+  flex: none;
+  display: grid;
+  place-items: center;
+  border-radius: 50%;
+  background: var(--color-sunk);
+  color: #fff;
+  font-weight: 800;
+  font-size: 16px;
+}
+
+.step[data-state='done'] .mark,
+.step[data-state='now'] .mark {
+  background: var(--tone);
+}
+
+.step[data-state='now'] .mark {
+  box-shadow: 0 0 0 7px var(--soft);
+}
+
+.stepName {
+  font-weight: 800;
+  font-size: 18px;
+}
+
+.step[data-state='todo'] .stepName {
+  color: var(--color-ink-muted);
+}
+
+/* Items */
+.forName {
+  margin: 0 0 4px;
+  font-weight: 600;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.items {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  font-size: 15px;
+}
+
+.items li,
+.total {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.total {
+  margin: 8px 0 0;
+  padding-top: 10px;
+  border-top: 1px solid var(--color-line);
+  font-weight: 800;
+}
+
+.foot {
+  margin: 8px 0 0;
+  text-align: center;
+  font-weight: 500;
+  font-size: 13px;
+  color: var(--color-ink-muted);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

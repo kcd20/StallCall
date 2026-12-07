@@ -1,0 +1,201 @@
+import { useQuery } from '@tanstack/react-query';
+import type { OrderStatus } from '@stallcall/shared';
+import { Button, StatusPill } from '@stallcall/ui';
+import { useParams } from 'react-router';
+import { ApiError, fetchOrder, fetchStall, type Order, type StallDetail } from './api.ts';
+import { BackLink } from './BackLink.tsx';
+import { Message } from './Message.tsx';
+import { formatPrice } from './money.ts';
+import { isFinal, pollInterval, STEPS, stepState, type Step } from './order-progress.ts';
+import styles from './OrderTracker.module.css';
+
+// Follows one order at /orders/:orderId (screens C5a–C5c of the design).
+// It asks order-service again every few seconds until the order is final.
+export function OrderTracker() {
+  const { orderId = '' } = useParams();
+  const order = useQuery({
+    queryKey: ['order', orderId],
+    queryFn: () => fetchOrder(orderId),
+    refetchInterval: (query) => pollInterval(query.state.data?.status),
+  });
+  const stallId = order.data?.stallId;
+  const stall = useQuery({
+    queryKey: ['stall', stallId],
+    queryFn: () => fetchStall(stallId!),
+    enabled: stallId !== undefined, // wait until we know which stall
+  });
+
+  if (order.isPending) {
+    return (
+      <p role="status" className={styles.loading}>
+        Loading your order…
+      </p>
+    );
+  }
+
+  // An error with no data yet: the very first request failed.
+  if (!order.data) {
+    const status = order.error instanceof ApiError ? order.error.status : null;
+    if (status === 400 || status === 404) {
+      return (
+        <Message title="Order not found">
+          <p>Check the link, or ask the stall.</p>
+          <BackLink to="/" label="Back to stalls" />
+        </Message>
+      );
+    }
+    return (
+      <Message title="Couldn’t load your order" alert>
+        <p>Your order is safe. Check your connection and try again.</p>
+        <Button variant="secondary" onClick={() => order.refetch()} disabled={order.isFetching}>
+          {order.isFetching ? 'Retrying…' : 'Retry'}
+        </Button>
+      </Message>
+    );
+  }
+
+  // An error after data arrived: a later poll failed, so what we show may be
+  // out of date. Polling carries on and clears this once a request succeeds.
+  const offline = order.isError;
+
+  return (
+    <Tracker
+      order={order.data}
+      stall={stall.data}
+      offline={offline}
+      updatedAt={order.dataUpdatedAt}
+    />
+  );
+}
+
+interface TrackerProps {
+  order: Order;
+  stall: StallDetail | undefined; // still loading, or menu-service is down
+  offline: boolean;
+  updatedAt: number; // when `order` last came back from the server
+}
+
+function Tracker({ order, stall, offline, updatedAt }: TrackerProps) {
+  const headline = describe(order.status, stall);
+
+  return (
+    <div className={styles.tracker}>
+      {offline && (
+        <div className={styles.offline} role="alert">
+          <strong>Connection lost. Reconnecting…</strong>
+          <span>Last update {formatTime(updatedAt)}. Your order is safe.</span>
+        </div>
+      )}
+
+      <header className={styles.header}>
+        <BackLink to="/" label="Close" icon="×" />
+        {stall && (
+          <div>
+            <p className={styles.stallName}>{stall.name}</p>
+            <p className={styles.centre}>{stall.hawkerCentre}</p>
+          </div>
+        )}
+      </header>
+
+      <section className={styles.card} data-offline={offline} aria-label="Order status">
+        <div className={styles.cardTop}>
+          {/* Read out each time the status changes. */}
+          <span aria-live="polite">
+            <StatusPill status={order.status} />
+          </span>
+          <span className={styles.orderNumber}>
+            Order <b>{order.orderNumber}</b>
+          </span>
+        </div>
+        <span className={styles.eyebrow}>{headline.eyebrow}</span>
+        <span className={styles.big}>{headline.big}</span>
+        <span className={styles.sub}>{headline.sub}</span>
+      </section>
+
+      {order.status !== 'CANCELLED' && (
+        <ol className={`${styles.card} ${styles.steps}`} aria-label="Progress">
+          {STEPS.map((step) => {
+            const state = stepState(order.status as Exclude<OrderStatus, 'CANCELLED'>, step);
+            return (
+              <li key={step} className={styles.step} data-state={state} data-step={step}>
+                <span className={styles.mark} aria-hidden="true">
+                  {state === 'done' ? '✓' : ''}
+                </span>
+                <span className={styles.stepName}>
+                  {STEP_NAMES[step]}
+                  <span className={styles.srOnly}>
+                    {state === 'done' ? ' (done)' : state === 'now' ? ' (now)' : ''}
+                  </span>
+                </span>
+              </li>
+            );
+          })}
+        </ol>
+      )}
+
+      <section className={styles.card} aria-label="Your items">
+        <p className={styles.forName}>For {order.customerName}</p>
+        <ul className={styles.items}>
+          {order.items.map((item) => (
+            <li key={item.id}>
+              <span>
+                {item.quantity}× {item.dishName}
+              </span>
+              <span>{formatPrice(item.unitPriceCents * item.quantity)}</span>
+            </li>
+          ))}
+        </ul>
+        <p className={styles.total}>
+          <span>Total</span>
+          <span>{formatPrice(order.totalCents)}</span>
+        </p>
+      </section>
+
+      {!isFinal(order.status) && (
+        <p className={styles.foot}>This page updates by itself. Keep it open.</p>
+      )}
+    </div>
+  );
+}
+
+const STEP_NAMES: Record<Step, string> = {
+  RECEIVED: 'Received',
+  PREPARING: 'Preparing',
+  READY: 'Ready',
+};
+
+// The three lines of the big status card for each status.
+function describe(status: OrderStatus, stall: StallDetail | undefined) {
+  const eta = stall ? `${stall.avgPrepMinutes} min` : 'Soon';
+  switch (status) {
+    case 'PENDING_PAYMENT':
+      return {
+        eyebrow: 'Order sent',
+        big: 'Waiting',
+        sub: 'The stall will confirm your order shortly.',
+      };
+    case 'RECEIVED':
+      return { eyebrow: 'Usually ready in about', big: eta, sub: 'The stall has your order.' };
+    case 'PREPARING':
+      return { eyebrow: 'Usually ready in about', big: eta, sub: 'Your food is being cooked now.' };
+    case 'READY':
+      return {
+        eyebrow: 'Ready! Collect at',
+        big: stall?.stallNumber ?? 'the stall',
+        sub: 'Show your order number at the counter.',
+      };
+    case 'COLLECTED':
+      return { eyebrow: 'All done', big: 'Enjoy!', sub: 'Thanks for ordering with StallCall.' };
+    case 'CANCELLED':
+      return {
+        eyebrow: 'This order was',
+        big: 'Cancelled',
+        sub: 'Ask the stall if you weren’t expecting this.',
+      };
+  }
+}
+
+// e.g. "12:19 pm", in the phone's own time zone.
+function formatTime(timestamp: number): string {
+  return new Date(timestamp).toLocaleTimeString('en-SG', { hour: 'numeric', minute: '2-digit' });
+}
