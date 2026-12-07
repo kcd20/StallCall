@@ -1,10 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import type { Dish } from '../api.ts';
 import {
+  byStall,
+  canAddFrom,
   cartReducer,
   emptyCart,
   itemCount,
   MAX_QUANTITY,
+  MAX_STALLS,
   quantityOf,
   totalCents,
   type Cart,
@@ -37,8 +40,15 @@ describe('cart', () => {
     const cart = add(emptyCart, rice);
 
     expect(cart).toEqual({
-      stallId: STALL,
-      items: [{ dishId: 'dish-rice', dishName: 'Chicken Rice', unitPriceCents: 450, quantity: 1 }],
+      items: [
+        {
+          stallId: STALL,
+          dishId: 'dish-rice',
+          dishName: 'Chicken Rice',
+          unitPriceCents: 450,
+          quantity: 1,
+        },
+      ],
     });
   });
 
@@ -53,14 +63,31 @@ describe('cart', () => {
     const cart = add(add(add(emptyCart, rice), rice), kailan);
 
     expect(itemCount(cart)).toBe(3);
-    expect(totalCents(cart)).toBe(1400); // 2 × 450 + 500
+    expect(totalCents(cart.items)).toBe(1400); // 2 × 450 + 500
   });
 
-  it('starts a new cart when a dish comes from another stall', () => {
-    const cart = add(add(emptyCart, rice), kailan, OTHER_STALL);
+  it('keeps dishes from several stalls, grouped by stall', () => {
+    const laksa = makeDish({ id: 'dish-laksa', name: 'Laksa', priceCents: 650 });
+    const cart = add(add(add(emptyCart, rice), laksa, OTHER_STALL), kailan);
 
-    expect(cart.stallId).toBe(OTHER_STALL);
-    expect(cart.items.map((item) => item.dishId)).toEqual(['dish-kailan']);
+    expect(itemCount(cart)).toBe(3);
+    expect(totalCents(cart.items)).toBe(1600);
+    expect(byStall(cart).map((g) => [g.stallId, g.items.map((i) => i.dishId)])).toEqual([
+      [STALL, ['dish-rice', 'dish-kailan']],
+      [OTHER_STALL, ['dish-laksa']],
+    ]);
+  });
+
+  it(`takes dishes from at most ${MAX_STALLS} stalls`, () => {
+    let cart = emptyCart;
+    for (let i = 0; i < MAX_STALLS; i++) {
+      cart = add(cart, makeDish({ id: `dish-${i}` }), `stall-${i}`);
+    }
+
+    expect(canAddFrom(cart, 'stall-new')).toBe(false);
+    expect(add(cart, makeDish({ id: 'dish-new' }), 'stall-new')).toBe(cart);
+    // A stall already in the cart can still take more dishes.
+    expect(canAddFrom(cart, 'stall-0')).toBe(true);
   });
 
   it(`stops at ${MAX_QUANTITY} of one dish`, () => {
@@ -109,7 +136,7 @@ describe('cart', () => {
 
   it('is empty to begin with', () => {
     expect(itemCount(emptyCart)).toBe(0);
-    expect(totalCents(emptyCart)).toBe(0);
+    expect(totalCents(emptyCart.items)).toBe(0);
     expect(quantityOf(emptyCart, 'dish-rice')).toBe(0);
   });
 });

@@ -1,9 +1,10 @@
 import { useQuery } from '@tanstack/react-query';
 import { AddButton, Button, WaitBadge } from '@stallcall/ui';
-import { Link, useParams } from 'react-router';
+import { useParams } from 'react-router';
 import { BackLink } from './BackLink.tsx';
+import { CartBar } from './CartBar.tsx';
 import { ApiError, fetchStall, type Dish, type StallDetail } from './api.ts';
-import { itemCount, MAX_QUANTITY, quantityOf, totalCents } from './cart/cart.ts';
+import { canAddFrom, MAX_QUANTITY, quantityOf } from './cart/cart.ts';
 import { useCart } from './cart/useCart.ts';
 import { Message } from './Message.tsx';
 import { formatPrice } from './money.ts';
@@ -73,14 +74,14 @@ function Menu({ stall }: { stall: StallDetail }) {
         </ul>
       )}
 
-      <CartBar stallId={stall.id} />
+      <CartBar />
     </>
   );
 }
 
 function DishRow({ dish, stall }: { dish: Dish; stall: StallDetail }) {
   const { cart, dispatch } = useCart();
-  const quantity = cart.stallId === stall.id ? quantityOf(cart, dish.id) : 0;
+  const quantity = quantityOf(cart, dish.id);
   const add = () => dispatch({ type: 'add', stallId: stall.id, dish });
 
   let action;
@@ -111,7 +112,10 @@ function DishRow({ dish, stall }: { dish: Dish; stall: StallDetail }) {
       </div>
     );
   } else {
-    action = <AddButton label={`Add ${dish.name}`} onClick={add} />;
+    // Disabled only when the order already spans the most stalls allowed.
+    action = (
+      <AddButton label={`Add ${dish.name}`} onClick={add} disabled={!canAddFrom(cart, stall.id)} />
+    );
   }
 
   return (
@@ -123,29 +127,6 @@ function DishRow({ dish, stall }: { dish: Dish; stall: StallDetail }) {
       </div>
       {action}
     </article>
-  );
-}
-
-// Shows what's in the cart for this stall and opens the order screen.
-// Changes are announced politely to screen readers.
-function CartBar({ stallId }: { stallId: string }) {
-  const { cart } = useCart();
-  const count = cart.stallId === stallId ? itemCount(cart) : 0;
-  const items = count === 1 ? '1 item' : `${count} items`;
-  const total = formatPrice(totalCents(cart));
-
-  return (
-    <div className={styles.cartBarSlot} aria-live="polite">
-      {count > 0 && (
-        <Link to="/order" className={styles.cartBar} aria-label={`View order, ${items}, ${total}`}>
-          <span className={styles.cartCount} aria-hidden="true">
-            {count}
-          </span>
-          <span className={styles.cartLabel}>View order</span>
-          <span className={styles.cartTotal}>{total}</span>
-        </Link>
-      )}
-    </div>
   );
 }
 

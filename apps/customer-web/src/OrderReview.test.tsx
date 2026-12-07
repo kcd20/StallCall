@@ -1,15 +1,48 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import { makeCart, makeOrder, makeStall, ORDER_ID, STALL_ID } from './fixtures.ts';
+import type { Stall } from './api.ts';
+import {
+  CHECKOUT_ID,
+  LAKSA_STALL_ID,
+  makeCart,
+  makeCheckout,
+  makeStall,
+  STALL_ID,
+} from './fixtures.ts';
 import { jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
 
-const STALL_URL = `/api/menu/stalls/${STALL_ID}`;
-const PLACE_ORDER = 'POST /api/order/orders';
-const ORDER_URL = `/api/order/orders/${ORDER_ID}`;
+const STALLS_URL = '/api/menu/stalls';
+const PLACE_CHECKOUT = 'POST /api/order/checkouts';
+const CHECKOUT_URL = `/api/order/checkouts/${CHECKOUT_ID}`;
+
+// The two stalls in makeCart(): chicken rice (S$14.00) and laksa (S$6.50).
+function stallSummaries({ laksaOpen = true } = {}): Stall[] {
+  const { dishes: _rice, ...rice } = makeStall();
+  const { dishes: _laksa, ...laksa } = makeStall({
+    id: LAKSA_STALL_ID,
+    name: 'Katong Laksa',
+    stallNumber: '#01-42',
+    avgPrepMinutes: 8,
+    isOpen: laksaOpen,
+  });
+  return [rice, laksa];
+}
+
+const serveStalls = () => jsonResponse({ stalls: stallSummaries() });
 
 function placeOrderButton() {
   return screen.getByRole('button', { name: /^(Place order|Placing order)/ });
+}
+
+function stallGroup(name: string) {
+  return screen.getByRole('region', { name });
+}
+
+async function enterName(name: string) {
+  const user = userEvent.setup();
+  await user.type(screen.getByLabelText('Pickup name'), name);
+  return user;
 }
 
 describe('OrderReview', () => {
@@ -22,41 +55,54 @@ describe('OrderReview', () => {
     expect(screen.getByRole('link', { name: 'Browse stalls' })).toHaveAttribute('href', '/');
   });
 
-  it('lists the items with line totals and the order total', async () => {
-    mockFetch({ [STALL_URL]: () => jsonResponse(makeStall()) });
+  it('groups the dishes by stall, with subtotals and a grand total', async () => {
+    mockFetch({ [STALLS_URL]: serveStalls });
 
     renderApp('/order', { cart: makeCart() });
 
-    expect(await screen.findByText('Ah Kow Chicken Rice · #01-05')).toBeInTheDocument();
-    expect(screen.getByRole('article', { name: 'Steamed Chicken Rice' })).toHaveTextContent(
-      'S$9.00',
-    );
-    expect(placeOrderButton()).toHaveTextContent('S$14.00');
-    expect(screen.getByText('Usually ready in about 5 min')).toBeInTheDocument();
+    const rice = await screen.findByRole('region', { name: 'Ah Kow Chicken Rice' });
+    expect(
+      within(rice)
+        .getAllByRole('article')
+        .map((a) => a.getAttribute('aria-label')),
+    ).toEqual(['Steamed Chicken Rice', 'Oyster Sauce Kailan']);
+    expect(rice).toHaveTextContent('#01-05');
+    expect(rice).toHaveTextContent('S$14.00');
+    expect(stallGroup('Katong Laksa')).toHaveTextContent('S$6.50');
+    expect(screen.getByText('2 stalls')).toBeInTheDocument();
+    expect(placeOrderButton()).toHaveTextContent('S$20.50');
+  });
+
+  it('estimates the wait from the slowest stall', async () => {
+    mockFetch({ [STALLS_URL]: serveStalls });
+
+    renderApp('/order', { cart: makeCart() });
+
+    expect(await screen.findByText('Usually ready in about 8 min')).toBeInTheDocument();
   });
 
   it('changes quantities with the steppers', async () => {
-    mockFetch({ [STALL_URL]: () => jsonResponse(makeStall()) });
+    mockFetch({ [STALLS_URL]: serveStalls });
     const user = userEvent.setup();
     renderApp('/order', { cart: makeCart() });
 
-    await user.click(screen.getByRole('button', { name: 'One more Oyster Sauce Kailan' }));
+    await user.click(screen.getByRole('button', { name: 'One more Katong Laksa' }));
     await user.click(screen.getByRole('button', { name: 'One less Steamed Chicken Rice' }));
 
-    expect(screen.getByRole('article', { name: 'Oyster Sauce Kailan' })).toHaveTextContent(
-      'S$10.00',
-    );
-    expect(placeOrderButton()).toHaveTextContent('S$14.50'); // 1 × 4.50 + 2 × 5.00
+    expect(placeOrderButton()).toHaveTextContent('S$22.50'); // 4.50 + 5.00 + 2 × 6.50
   });
 
-  it('removes a dish at 0, and shows the empty tray once nothing is left', async () => {
-    mockFetch({ [STALL_URL]: () => jsonResponse(makeStall()) });
+  it('drops a stall once its last dish is removed, and empties at the end', async () => {
+    mockFetch({ [STALLS_URL]: serveStalls });
     const user = userEvent.setup();
     renderApp('/order', { cart: makeCart() });
+    await screen.findByRole('region', { name: 'Katong Laksa' });
+
+    await user.click(screen.getByRole('button', { name: 'Remove Katong Laksa' }));
+    expect(screen.queryByRole('region', { name: 'Katong Laksa' })).not.toBeInTheDocument();
+    expect(screen.getByText('1 stall')).toBeInTheDocument();
 
     await user.click(screen.getByRole('button', { name: 'Remove Oyster Sauce Kailan' }));
-    expect(screen.queryByRole('article', { name: 'Oyster Sauce Kailan' })).not.toBeInTheDocument();
-
     await user.click(screen.getByRole('button', { name: 'One less Steamed Chicken Rice' }));
     await user.click(screen.getByRole('button', { name: 'Remove Steamed Chicken Rice' }));
 
@@ -64,105 +110,123 @@ describe('OrderReview', () => {
   });
 
   it('asks for a pickup name before placing the order', async () => {
-    const fetch = mockFetch({ [STALL_URL]: () => jsonResponse(makeStall()) });
-    const user = userEvent.setup();
+    const fetch = mockFetch({ [STALLS_URL]: serveStalls });
     renderApp('/order', { cart: makeCart() });
 
-    await user.type(screen.getByLabelText('Pickup name'), '   ');
+    const user = await enterName('   ');
     await user.click(placeOrderButton());
 
-    expect(screen.getByText('Enter a name so the stall can call you.')).toBeInTheDocument();
+    expect(screen.getByText('Enter a name so the stalls can call you.')).toBeInTheDocument();
     expect(screen.getByLabelText('Pickup name')).toHaveAttribute('aria-invalid', 'true');
     expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 
-  it('places the order and opens its tracker', async () => {
+  it('places one checkout with an order per stall, then opens its tracker', async () => {
     let sentBody: unknown;
     mockFetch({
-      [STALL_URL]: () => jsonResponse(makeStall()),
-      [PLACE_ORDER]: (_url, init) => {
+      [STALLS_URL]: serveStalls,
+      [PLACE_CHECKOUT]: (_url, init) => {
         sentBody = JSON.parse(String(init?.body));
-        return jsonResponse(makeOrder({ status: 'PENDING_PAYMENT' }), 201);
+        return jsonResponse(makeCheckout(['PENDING_PAYMENT', 'PENDING_PAYMENT']), 201);
       },
-      [ORDER_URL]: () => jsonResponse(makeOrder({ status: 'PENDING_PAYMENT' })),
+      [CHECKOUT_URL]: () => jsonResponse(makeCheckout(['PENDING_PAYMENT', 'PENDING_PAYMENT'])),
     });
-    const user = userEvent.setup();
     renderApp('/order', { cart: makeCart() });
 
-    await user.type(screen.getByLabelText('Pickup name'), '  Mei Ling ');
+    const user = await enterName('  Mei Ling ');
     await user.click(placeOrderButton());
 
-    expect(await screen.findByText('A001')).toBeInTheDocument();
-    // Prices go as cents; the total is left for the server to work out.
+    expect(await screen.findByRole('heading', { name: 'Your orders' })).toBeInTheDocument();
+    // Prices go as cents; totals are left for the server to work out.
     expect(sentBody).toEqual({
-      stallId: STALL_ID,
       customerName: 'Mei Ling',
-      items: [
-        { dishId: 'dish-rice', dishName: 'Steamed Chicken Rice', unitPriceCents: 450, quantity: 2 },
+      orders: [
         {
-          dishId: 'dish-kailan',
-          dishName: 'Oyster Sauce Kailan',
-          unitPriceCents: 500,
-          quantity: 1,
+          stallId: STALL_ID,
+          items: [
+            {
+              dishId: 'dish-rice',
+              dishName: 'Steamed Chicken Rice',
+              unitPriceCents: 450,
+              quantity: 2,
+            },
+            {
+              dishId: 'dish-kailan',
+              dishName: 'Oyster Sauce Kailan',
+              unitPriceCents: 500,
+              quantity: 1,
+            },
+          ],
+        },
+        {
+          stallId: LAKSA_STALL_ID,
+          items: [
+            { dishId: 'dish-laksa', dishName: 'Katong Laksa', unitPriceCents: 650, quantity: 1 },
+          ],
         },
       ],
     });
   });
 
   it('empties the tray once the order is placed', async () => {
-    const { dishes, ...summary } = makeStall();
     mockFetch({
-      '/api/menu/stalls': () => jsonResponse({ stalls: [summary] }),
-      [STALL_URL]: () => jsonResponse({ ...summary, dishes }),
-      [PLACE_ORDER]: () => jsonResponse(makeOrder(), 201),
-      [ORDER_URL]: () => jsonResponse(makeOrder()),
+      [STALLS_URL]: serveStalls,
+      [PLACE_CHECKOUT]: () => jsonResponse(makeCheckout(), 201),
+      [CHECKOUT_URL]: () => jsonResponse(makeCheckout()),
     });
-    const user = userEvent.setup();
     renderApp('/order', { cart: makeCart() });
 
-    await user.type(screen.getByLabelText('Pickup name'), 'Mei Ling');
+    const user = await enterName('Mei Ling');
     await user.click(placeOrderButton());
-    await screen.findByText('A001');
+    await screen.findByRole('heading', { name: 'Your orders' });
     await user.click(screen.getByRole('link', { name: 'Close' }));
-    await user.click(await screen.findByRole('link', { name: /Ah Kow Chicken Rice/ }));
 
-    await screen.findByRole('heading', { name: 'Ah Kow Chicken Rice' });
+    // Back on the stall list, with no order bar.
+    await screen.findByRole('heading', { name: 'Maxwell Food Centre' });
     expect(screen.queryByRole('link', { name: /^View order/ })).not.toBeInTheDocument();
   });
 
   it('keeps the order and explains when placing it fails', async () => {
     mockFetch({
-      [STALL_URL]: () => jsonResponse(makeStall()),
-      [PLACE_ORDER]: () => jsonResponse({ message: 'boom' }, 500),
+      [STALLS_URL]: serveStalls,
+      [PLACE_CHECKOUT]: () => jsonResponse({ message: 'boom' }, 500),
+    });
+    renderApp('/order', { cart: makeCart() });
+
+    const user = await enterName('Mei Ling');
+    await user.click(placeOrderButton());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t place your order');
+    expect(screen.getAllByRole('article')).toHaveLength(3);
+    expect(placeOrderButton()).toBeEnabled();
+  });
+
+  it('names a stall that has closed and blocks ordering until its dishes are removed', async () => {
+    mockFetch({
+      [STALLS_URL]: () => jsonResponse({ stalls: stallSummaries({ laksaOpen: false }) }),
     });
     const user = userEvent.setup();
     renderApp('/order', { cart: makeCart() });
 
-    await user.type(screen.getByLabelText('Pickup name'), 'Mei Ling');
-    await user.click(placeOrderButton());
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Katong Laksa has closed. Remove its dishes to order the rest.',
+    );
+    expect(placeOrderButton()).toBeDisabled();
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t place your order');
-    expect(screen.getAllByRole('article')).toHaveLength(2);
+    await user.click(screen.getByRole('button', { name: 'Remove Katong Laksa' }));
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
     expect(placeOrderButton()).toBeEnabled();
   });
 
-  it('does not let customers order from a stall that has closed', async () => {
-    mockFetch({ [STALL_URL]: () => jsonResponse(makeStall({ isOpen: false })) });
+  it("links back to each stall's menu to add more", async () => {
+    mockFetch({ [STALLS_URL]: serveStalls });
 
     renderApp('/order', { cart: makeCart() });
 
-    expect(await screen.findByRole('alert')).toHaveTextContent('has closed');
-    expect(placeOrderButton()).toBeDisabled();
-  });
-
-  it('links back to the stall to add more', async () => {
-    mockFetch({ [STALL_URL]: () => jsonResponse(makeStall()) });
-
-    renderApp('/order', { cart: makeCart() });
-
-    const items = screen.getByRole('region', { name: 'Items' });
+    const laksa = await screen.findByRole('region', { name: 'Katong Laksa' });
     expect(
-      await within(items).findByRole('link', { name: '+ Add more from Ah Kow Chicken Rice' }),
-    ).toHaveAttribute('href', `/stalls/${STALL_ID}`);
+      within(laksa).getByRole('link', { name: '+ Add more from Katong Laksa' }),
+    ).toHaveAttribute('href', `/stalls/${LAKSA_STALL_ID}`);
   });
 });

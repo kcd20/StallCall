@@ -125,8 +125,8 @@ function StallOrderCard({ order, stall }: { order: Order; stall: Stall | undefin
       <div className={styles.cardBottom}>
         <span className={styles.total}>{formatPrice(order.totalCents)}</span>
         <Link to={`/orders/${order.id}`} className={styles.track}>
-          Details <span aria-hidden="true">›</span>
-          <span className={styles.srOnly}> for {name}</span>
+          Details <span aria-hidden="true">›</span>{' '}
+          <span className={styles.srOnly}>for {name}</span>
         </Link>
       </div>
     </article>

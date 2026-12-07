@@ -61,11 +61,14 @@ export interface Checkout {
   orders: Order[]; // one per stall
 }
 
-// What POST /orders takes. No total: the server works that out.
-export interface NewOrder {
-  stallId: string;
+// What POST /checkouts takes: one entry per stall. No totals: the server
+// works those out.
+export interface NewCheckout {
   customerName: string;
-  items: Pick<OrderItem, 'dishId' | 'dishName' | 'unitPriceCents' | 'quantity'>[];
+  orders: {
+    stallId: string;
+    items: Pick<OrderItem, 'dishId' | 'dishName' | 'unitPriceCents' | 'quantity'>[];
+  }[];
 }
 
 // A request that reached the server but got an error status back, so
@@ -101,11 +104,11 @@ export function fetchOrder(id: string): Promise<Order> {
   return requestJson<Order>(`${ORDER_API}/orders/${encodeURIComponent(id)}`);
 }
 
-export function placeOrder(order: NewOrder): Promise<Order> {
-  return requestJson<Order>(`${ORDER_API}/orders`, {
+export function placeCheckout(checkout: NewCheckout): Promise<Checkout> {
+  return requestJson<Checkout>(`${ORDER_API}/checkouts`, {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(order),
+    body: JSON.stringify(checkout),
   });
 }
 

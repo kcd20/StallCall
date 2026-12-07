@@ -1,9 +1,9 @@
 import { useMutation, useQuery } from '@tanstack/react-query';
 import { useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { ApiError, fetchStall, placeOrder, type NewOrder } from './api.ts';
+import { ApiError, fetchStalls, placeCheckout, type NewCheckout, type Stall } from './api.ts';
 import { BackLink } from './BackLink.tsx';
-import { MAX_QUANTITY, totalCents, type Cart, type CartItem } from './cart/cart.ts';
+import { byStall, MAX_QUANTITY, totalCents, type Cart, type CartItem } from './cart/cart.ts';
 import { useCart } from './cart/useCart.ts';
 import { formatPrice } from './money.ts';
 import styles from './OrderReview.module.css';
@@ -11,29 +11,40 @@ import styles from './OrderReview.module.css';
 // Matches customerName in order-service: 1 to 50 characters after trimming.
 const MAX_NAME_LENGTH = 50;
 
-// Review the order, enter a pickup name and place it (screens C4 / C4b).
+// Review everything in the order, grouped by stall, enter a pickup name and
+// place it all as one checkout (screens C4 / C4b).
 export function OrderReview() {
   const { cart } = useCart();
-  if (cart.stallId === null) return <EmptyOrder />;
-  return <ReviewForm cart={cart} stallId={cart.stallId} />;
+  if (cart.items.length === 0) return <EmptyOrder />;
+  return <ReviewForm cart={cart} />;
 }
 
-function ReviewForm({ cart, stallId }: { cart: Cart; stallId: string }) {
+function ReviewForm({ cart }: { cart: Cart }) {
   const { dispatch } = useCart();
   const navigate = useNavigate();
   const [name, setName] = useState('');
   const [nameError, setNameError] = useState<string | null>(null);
 
-  // Usually already cached from the menu screen, so this is instant.
-  const stall = useQuery({ queryKey: ['stall', stallId], queryFn: () => fetchStall(stallId) });
-  const isClosed = stall.data?.isOpen === false;
+  // Names, numbers and open/closed for every stall; usually already cached.
+  const stalls = useQuery({ queryKey: ['stalls'], queryFn: fetchStalls });
+  const findStall = (id: string) => stalls.data?.find((stall) => stall.id === id);
 
-  const order = useMutation({
-    mutationFn: (newOrder: NewOrder) => placeOrder(newOrder),
+  const groups = byStall(cart);
+  const closedStalls = groups
+    .map((group) => findStall(group.stallId))
+    .filter((stall): stall is Stall => stall?.isOpen === false);
+  // The slowest stall decides when everything is ready.
+  const slowestMinutes = Math.max(
+    0,
+    ...groups.map((group) => findStall(group.stallId)?.avgPrepMinutes ?? 0),
+  );
+
+  const checkout = useMutation({
+    mutationFn: (newCheckout: NewCheckout) => placeCheckout(newCheckout),
     onSuccess: (placed) => {
       dispatch({ type: 'clear' });
-      // replace: Back from the tracker goes to the menu, not this emptied screen.
-      navigate(`/orders/${placed.id}`, { replace: true });
+      // replace: Back from the tracker skips this now-empty screen.
+      navigate(`/checkouts/${placed.id}`, { replace: true });
     },
   });
 
@@ -41,50 +52,43 @@ function ReviewForm({ cart, stallId }: { cart: Cart; stallId: string }) {
     event.preventDefault();
     const customerName = name.trim();
     if (!customerName) {
-      setNameError('Enter a name so the stall can call you.');
+      setNameError('Enter a name so the stalls can call you.');
       return;
     }
     setNameError(null);
-    order.mutate({
-      stallId,
+    checkout.mutate({
       customerName,
-      items: cart.items.map(({ dishId, dishName, unitPriceCents, quantity }) => ({
-        dishId,
-        dishName,
-        unitPriceCents,
-        quantity,
+      orders: groups.map(({ stallId, items }) => ({
+        stallId,
+        items: items.map(({ dishId, dishName, unitPriceCents, quantity }) => ({
+          dishId,
+          dishName,
+          unitPriceCents,
+          quantity,
+        })),
       })),
     });
   }
 
-  const total = formatPrice(totalCents(cart));
+  const total = formatPrice(totalCents(cart.items));
 
   return (
     <form className={styles.review} onSubmit={submit} noValidate>
       <header className={styles.header}>
-        <BackLink to={`/stalls/${stallId}`} label="Back to the menu" />
+        <BackLink to="/" label="Back to stalls" />
         <div>
           <h1>Your order</h1>
-          {stall.data && (
-            <p>
-              {stall.data.name} · {stall.data.stallNumber}
-            </p>
-          )}
+          <p>{groups.length === 1 ? '1 stall' : `${groups.length} stalls`}</p>
         </div>
       </header>
 
-      <section className={styles.card} aria-label="Items">
-        <ul className={styles.items}>
-          {cart.items.map((item) => (
-            <li key={item.dishId}>
-              <ItemRow item={item} />
-            </li>
-          ))}
-        </ul>
-        <Link to={`/stalls/${stallId}`} className={styles.addMore}>
-          + Add more{stall.data ? ` from ${stall.data.name}` : ''}
-        </Link>
-      </section>
+      {groups.map(({ stallId, items }) => (
+        <StallGroup key={stallId} stallId={stallId} stall={findStall(stallId)} items={items} />
+      ))}
+
+      <Link to="/" className={styles.addStall}>
+        + Add from another stall
+      </Link>
 
       <div className={styles.field}>
         <label htmlFor="pickup-name">Pickup name</label>
@@ -99,7 +103,7 @@ function ReviewForm({ cart, stallId }: { cart: Cart; stallId: string }) {
           aria-describedby="pickup-name-help"
         />
         <span id="pickup-name-help" className={nameError ? styles.fieldError : styles.fieldHelp}>
-          {nameError ?? 'The stall will call this name.'}
+          {nameError ?? 'Every stall will call this name.'}
         </span>
       </div>
 
@@ -108,26 +112,67 @@ function ReviewForm({ cart, stallId }: { cart: Cart; stallId: string }) {
         <span className={styles.totalAmount}>{total}</span>
       </div>
 
-      {order.isError && (
+      {checkout.isError && (
         <p className={styles.error} role="alert">
-          {placeOrderErrorMessage(order.error)}
+          {placeErrorMessage(checkout.error)}
         </p>
       )}
-      {isClosed && (
+      {closedStalls.length > 0 && (
         <p className={styles.error} role="alert">
-          {stall.data?.name} has closed, so it can’t take orders right now.
+          {closedStalls.map((stall) => stall.name).join(' and ')}{' '}
+          {closedStalls.length === 1 ? 'has' : 'have'} closed. Remove{' '}
+          {closedStalls.length === 1 ? 'its' : 'their'} dishes to order the rest.
         </p>
       )}
 
       {/* TODO(payment): this becomes "Continue to payment" once payment-service is wired in. */}
-      <button type="submit" className={styles.placeOrder} disabled={order.isPending || isClosed}>
-        <span>{order.isPending ? 'Placing order…' : 'Place order'}</span>
+      <button
+        type="submit"
+        className={styles.placeOrder}
+        disabled={checkout.isPending || closedStalls.length > 0}
+      >
+        <span>{checkout.isPending ? 'Placing order…' : 'Place order'}</span>
         <span className={styles.placeOrderTotal}>{total}</span>
       </button>
-      {stall.data && !isClosed && (
-        <p className={styles.eta}>Usually ready in about {stall.data.avgPrepMinutes} min</p>
+      {slowestMinutes > 0 && closedStalls.length === 0 && (
+        <p className={styles.eta}>Usually ready in about {slowestMinutes} min</p>
       )}
     </form>
+  );
+}
+
+interface StallGroupProps {
+  stallId: string;
+  stall: Stall | undefined; // still loading, or menu-service is down
+  items: CartItem[];
+}
+
+// One stall's part of the order: what becomes that stall's own order.
+function StallGroup({ stallId, stall, items }: StallGroupProps) {
+  const name = stall?.name ?? 'Stall';
+
+  return (
+    <section className={styles.card} aria-label={name} data-closed={stall?.isOpen === false}>
+      <div className={styles.stallTop}>
+        <h2>{name}</h2>
+        <span className={styles.stallMeta}>
+          {stall?.isOpen === false ? 'Closed' : stall?.stallNumber}
+        </span>
+      </div>
+      <ul className={styles.items}>
+        {items.map((item) => (
+          <li key={item.dishId}>
+            <ItemRow item={item} />
+          </li>
+        ))}
+      </ul>
+      <div className={styles.stallBottom}>
+        <Link to={`/stalls/${stallId}`} className={styles.addMore}>
+          + Add more <span className={styles.srOnly}>from {name}</span>
+        </Link>
+        <span className={styles.subtotal}>{formatPrice(totalCents(items))}</span>
+      </div>
+    </section>
   );
 }
 
@@ -137,7 +182,7 @@ function ItemRow({ item }: { item: CartItem }) {
   return (
     <article className={styles.item} aria-label={item.dishName}>
       <div className={styles.itemTop}>
-        <h2>{item.dishName}</h2>
+        <h3>{item.dishName}</h3>
         <span className={styles.itemPrice}>{formatPrice(item.unitPriceCents * item.quantity)}</span>
       </div>
       <div className={styles.stepper}>
@@ -180,10 +225,10 @@ function EmptyOrder() {
   );
 }
 
-function placeOrderErrorMessage(error: Error): string {
+function placeErrorMessage(error: Error): string {
   if (error instanceof ApiError && error.status === 400) {
     // The server refused the order itself (e.g. a price changed); retrying won't help.
-    return 'The stall couldn’t accept this order. Go back to the menu and try again.';
+    return 'The stalls couldn’t accept this order. Check the menus and try again.';
   }
   return 'Couldn’t place your order. Check your connection and try again.';
 }

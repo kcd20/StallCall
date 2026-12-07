@@ -1,8 +1,9 @@
 import type { Dish } from '../api.ts';
 
-// What the customer is about to order. An order goes to one stall, so the
-// cart holds dishes from one stall at a time.
+// What the customer is about to order. It can hold dishes from several
+// stalls: checkout turns it into one order per stall, paid for together.
 export interface CartItem {
+  stallId: string;
   dishId: string;
   dishName: string;
   unitPriceCents: number;
@@ -10,14 +11,16 @@ export interface CartItem {
 }
 
 export interface Cart {
-  stallId: string | null; // null while the cart is empty
-  items: CartItem[];
+  items: CartItem[]; // in the order they were first added
 }
 
-export const emptyCart: Cart = { stallId: null, items: [] };
+export const emptyCart: Cart = { items: [] };
 
 // order-service refuses more than 20 of one dish in an order.
 export const MAX_QUANTITY = 20;
+
+// order-service refuses a checkout with more than 10 stalls.
+export const MAX_STALLS = 10;
 
 export type CartAction =
   | { type: 'add'; stallId: string; dish: Dish }
@@ -30,27 +33,16 @@ export function cartReducer(cart: Cart, action: CartAction): Cart {
   switch (action.type) {
     case 'add': {
       const { stallId, dish } = action;
-      // A dish from a different stall starts a new cart.
-      // TODO: ask the customer before throwing their other cart away.
-      const items = cart.stallId === stallId ? cart.items : [];
-      const existing = items.find((item) => item.dishId === dish.id);
-
-      if (existing) {
-        if (existing.quantity >= MAX_QUANTITY) return cart;
-        return {
-          stallId,
-          items: items.map((item) =>
-            item === existing ? { ...item, quantity: item.quantity + 1 } : item,
-          ),
-        };
-      }
+      if (quantityOf(cart, dish.id) > 0) return changeQuantity(cart, dish.id, +1);
+      if (!canAddFrom(cart, stallId)) return cart;
       const added: CartItem = {
+        stallId,
         dishId: dish.id,
         dishName: dish.name,
         unitPriceCents: dish.priceCents,
         quantity: 1,
       };
-      return { stallId, items: [...items, added] };
+      return { items: [...cart.items, added] };
     }
 
     case 'increase':
@@ -72,7 +64,13 @@ function changeQuantity(cart: Cart, dishId: string, by: number): Cart {
         : item,
     )
     .filter((item) => item.quantity > 0);
-  return items.length > 0 ? { ...cart, items } : emptyCart;
+  return { items };
+}
+
+// False once the cart already has MAX_STALLS other stalls in it.
+export function canAddFrom(cart: Cart, stallId: string): boolean {
+  const stalls = stallIds(cart);
+  return stalls.includes(stallId) || stalls.length < MAX_STALLS;
 }
 
 export function itemCount(cart: Cart): number {
@@ -80,11 +78,24 @@ export function itemCount(cart: Cart): number {
 }
 
 // The cart's own estimate for display. order-service works out the real
-// total when the order is placed.
-export function totalCents(cart: Cart): number {
-  return cart.items.reduce((sum, item) => sum + item.unitPriceCents * item.quantity, 0);
+// totals when the checkout is placed.
+export function totalCents(items: readonly CartItem[]): number {
+  return items.reduce((sum, item) => sum + item.unitPriceCents * item.quantity, 0);
 }
 
 export function quantityOf(cart: Cart, dishId: string): number {
   return cart.items.find((item) => item.dishId === dishId)?.quantity ?? 0;
+}
+
+// Each stall in the cart once, in the order they were first added to.
+export function stallIds(cart: Cart): string[] {
+  return [...new Set(cart.items.map((item) => item.stallId))];
+}
+
+// The cart split into one group per stall: what each stall's order will hold.
+export function byStall(cart: Cart): { stallId: string; items: CartItem[] }[] {
+  return stallIds(cart).map((stallId) => ({
+    stallId,
+    items: cart.items.filter((item) => item.stallId === stallId),
+  }));
 }

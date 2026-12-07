@@ -51,10 +51,9 @@ describe('CheckoutTracker', () => {
     renderApp(`/checkouts/${CHECKOUT_ID}`);
 
     const rice = await screen.findByRole('article', { name: 'Ah Kow Chicken Rice' });
-    expect(within(rice).getByRole('link', { name: /Details/ })).toHaveAttribute(
-      'href',
-      `/orders/${ORDER_ID}`,
-    );
+    expect(
+      within(rice).getByRole('link', { name: 'Details for Ah Kow Chicken Rice' }),
+    ).toHaveAttribute('href', `/orders/${ORDER_ID}`);
   });
 
   it('picks up a stall marking its order ready', async () => {

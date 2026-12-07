@@ -36,13 +36,32 @@ export function makeStall(overrides: Partial<StallDetail> = {}): StallDetail {
   };
 }
 
-// 2 × Steamed Chicken Rice (S$4.50) + 1 × Oyster Sauce Kailan (S$5.00) = S$14.00
+// Two stalls: chicken rice (2 × S$4.50 + 1 × S$5.00 = S$14.00)
+// and laksa (1 × S$6.50), S$20.50 in all.
 export function makeCart(): Cart {
   return {
-    stallId: STALL_ID,
     items: [
-      { dishId: 'dish-rice', dishName: 'Steamed Chicken Rice', unitPriceCents: 450, quantity: 2 },
-      { dishId: 'dish-kailan', dishName: 'Oyster Sauce Kailan', unitPriceCents: 500, quantity: 1 },
+      {
+        stallId: STALL_ID,
+        dishId: 'dish-rice',
+        dishName: 'Steamed Chicken Rice',
+        unitPriceCents: 450,
+        quantity: 2,
+      },
+      {
+        stallId: LAKSA_STALL_ID,
+        dishId: 'dish-laksa',
+        dishName: 'Katong Laksa',
+        unitPriceCents: 650,
+        quantity: 1,
+      },
+      {
+        stallId: STALL_ID,
+        dishId: 'dish-kailan',
+        dishName: 'Oyster Sauce Kailan',
+        unitPriceCents: 500,
+        quantity: 1,
+      },
     ],
   };
 }

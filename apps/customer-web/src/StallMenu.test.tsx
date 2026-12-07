@@ -2,7 +2,7 @@ import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
 import type { StallDetail } from './api.ts';
-import { makeDish, makeStall, STALL_ID } from './fixtures.ts';
+import { LAKSA_STALL_ID, makeDish, makeStall, STALL_ID } from './fixtures.ts';
 import { jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
 
 const STALL_URL = `/api/menu/stalls/${STALL_ID}`;
@@ -141,5 +141,33 @@ describe('StallMenu', () => {
     await user.click(await screen.findByRole('link', { name: /Ah Kow Chicken Rice/ }));
 
     expect(await screen.findByRole('link', { name: /^View order, 1 item,/ })).toBeInTheDocument();
+  });
+
+  it('adds dishes from two stalls into one order with a grand total', async () => {
+    const { dishes: riceDishes, ...rice } = makeStall();
+    const { dishes: laksaDishes, ...laksa } = makeStall({
+      id: LAKSA_STALL_ID,
+      name: 'Katong Laksa',
+      dishes: [makeDish({ name: 'Katong Laksa', priceCents: 650 })],
+    });
+    mockFetch({
+      '/api/menu/stalls': () => jsonResponse({ stalls: [rice, laksa] }),
+      [STALL_URL]: () => jsonResponse({ ...rice, dishes: riceDishes }),
+      [`/api/menu/stalls/${LAKSA_STALL_ID}`]: () => jsonResponse({ ...laksa, dishes: laksaDishes }),
+    });
+    const user = userEvent.setup();
+    renderApp('/');
+
+    await user.click(await screen.findByRole('link', { name: /Ah Kow Chicken Rice/ }));
+    await user.click(await screen.findByRole('button', { name: 'Add Steamed Chicken Rice' }));
+    await user.click(screen.getByRole('link', { name: 'Back to stalls' }));
+    // The bar shows on the stall list too, so the total stays in view.
+    expect(
+      await screen.findByRole('link', { name: 'View order, 1 item, S$4.50' }),
+    ).toBeInTheDocument();
+    await user.click(screen.getByRole('link', { name: /^Katong Laksa/ }));
+    await user.click(await screen.findByRole('button', { name: 'Add Katong Laksa' }));
+
+    expect(orderBar()).toHaveAccessibleName('View order, 2 items, S$11.00');
   });
 });

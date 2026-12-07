@@ -3,6 +3,7 @@ import { useId } from 'react';
 import { Link } from 'react-router';
 import { Button, WaitBadge } from '@stallcall/ui';
 import { fetchStalls, type Stall } from './api.ts';
+import { CartBar } from './CartBar.tsx';
 import { Message } from './Message.tsx';
 import styles from './StallList.module.css';
 
@@ -35,6 +36,7 @@ export function StallList() {
       {groupByCentre(stalls.data).map(([centre, centreStalls]) => (
         <HawkerCentre key={centre} name={centre} stalls={centreStalls} />
       ))}
+      <CartBar />
     </>
   );
 }
