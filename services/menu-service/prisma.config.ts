@@ -8,7 +8,16 @@ try {
   // No .env file: rely on variables already set in the environment (e.g. CI).
 }
 
-const url = process.env.DATABASE_URL;
+// Point the CLI at this service's own Postgres schema. Prisma keeps its
+// migration history table (_prisma_migrations) there, so each service's
+// history stays separate instead of sharing one table in "public".
+function inOwnSchema(databaseUrl: string): string {
+  const url = new URL(databaseUrl);
+  url.searchParams.set('schema', 'menu');
+  return url.toString();
+}
+
+const url = process.env.DATABASE_URL ? inOwnSchema(process.env.DATABASE_URL) : undefined;
 
 export default defineConfig({
   schema: 'prisma/schema.prisma',
