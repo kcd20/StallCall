@@ -23,8 +23,25 @@ enum OrderStatus {
   @@schema("orders")
 }
 
+// One customer paying once for orders from several stalls. Each stall still
+// gets its own Order, so each stall's queue only ever sees its own dishes.
+model Checkout {
+  id         String   @id @default(uuid()) @db.Uuid
+  // Sum of its orders' totals: what the customer pays. SGD, integer cents.
+  totalCents Int      @map("total_cents")
+  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  orders     Order[]
+
+  @@map("checkouts")
+  @@schema("orders")
+}
+
 model Order {
   id           String      @id @default(uuid()) @db.Uuid
+  // The checkout this order was placed in. Null for orders placed on their
+  // own with POST /orders.
+  checkoutId   String?     @map("checkout_id") @db.Uuid
+  checkout     Checkout?   @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
   // Short label shown to customers and called out at the stall, e.g. "A042".
   // Not unique forever: it cycles, so `id` is the real identifier.
   orderNumber  String      @map("order_number")
@@ -40,6 +57,7 @@ model Order {
 
   // Serves "this stall's orders, filtered by status, newest first".
   @@index([stallId, status, createdAt])
+  @@index([checkoutId])
   @@map("orders")
   @@schema("orders")
 }
