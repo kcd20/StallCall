@@ -31,3 +31,30 @@ jobs:
         run: npm run typecheck
       - name: Test
         run: npm test
+
+  # Builds each service's Docker image to prove the Dockerfiles still work.
+  # Nothing is pushed anywhere yet.
+  docker:
+    runs-on: ubuntu-latest
+    strategy:
+      # Let the other services finish even if one fails, so you see every
+      # broken Dockerfile at once.
+      fail-fast: false
+      matrix:
+        service: [menu-service, order-service, payment-service, notification-service]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: docker/setup-buildx-action@v4
+
+      - name: Build ${{ matrix.service }} image
+        uses: docker/build-push-action@v7
+        with:
+          # Build from the repo root: the services need packages/shared too.
+          context: .
+          file: services/${{ matrix.service }}/Dockerfile
+          push: false
+          tags: stallcall/${{ matrix.service }}:ci
+          # Reuse unchanged layers from earlier runs, one cache per service.
+          cache-from: type=gha,scope=${{ matrix.service }}
+          cache-to: type=gha,mode=max,scope=${{ matrix.service }}
