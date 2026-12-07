@@ -29,8 +29,26 @@ jobs:
         run: npm run build
       - name: Typecheck
         run: npm run typecheck
+      # Runs every package's tests once, measuring coverage as it goes.
       - name: Test
-        run: npm test
+        run: npm run test:coverage
+      # A per-package coverage table on the run's summary page, even when a
+      # test failed (the packages that ran still have numbers).
+      - name: Coverage summary
+        if: ${{ !cancelled() }}
+        run: npm run coverage:summary
+      # The full HTML reports, downloadable from the run page.
+      - name: Upload coverage reports
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: coverage-reports
+          path: |
+            apps/*/coverage/
+            services/*/coverage/
+            packages/*/coverage/
+          if-no-files-found: ignore
+          retention-days: 14
 
   # Builds each service's Docker image to prove the Dockerfiles still work.
   # Nothing is pushed anywhere yet.
