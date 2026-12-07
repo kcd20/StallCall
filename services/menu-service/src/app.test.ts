@@ -1,30 +1,45 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
-import type { MenuStore, StallSummary } from './menu-store.js';
+import type { MenuStore, StallDetail } from './menu-store.js';
 
-const chickenRice: StallSummary = {
+const chickenRice: StallDetail = {
   id: '6f1c2a4e-0000-4000-8000-000000000001',
   name: 'Ah Kow Hainanese Chicken Rice',
   stallNumber: '#01-05',
   hawkerCentre: 'Maxwell Food Centre',
-  cuisine: 'Chinese',
+  cuisine: 'Chicken Rice',
   isOpen: true,
-  avgPrepMinutes: 6,
+  avgPrepMinutes: 5,
+  dishes: [
+    {
+      id: '6f1c2a4e-0000-4000-8000-0000000000a1',
+      name: 'Steamed Chicken Rice',
+      description: 'Poached chicken on fragrant rice',
+      priceCents: 450,
+      isAvailable: true,
+      imageUrl: null,
+    },
+  ],
 };
 
-const laksa: StallSummary = {
+const laksa: StallDetail = {
   id: '6f1c2a4e-0000-4000-8000-000000000002',
   name: 'Katong Corner Laksa',
   stallNumber: '#01-42',
   hawkerCentre: 'Maxwell Food Centre',
-  cuisine: 'Peranakan',
+  cuisine: 'Laksa',
   isOpen: false,
-  avgPrepMinutes: 9,
+  avgPrepMinutes: 7,
+  dishes: [],
 };
 
 // An in-memory stand-in for Postgres: same interface, fixed data.
-function fakeStore(stalls: StallSummary[]): MenuStore {
-  return { listStalls: async () => stalls };
+function fakeStore(stalls: StallDetail[]): MenuStore {
+  return {
+    // The list endpoint returns stalls without their dishes.
+    listStalls: async () => stalls.map(({ dishes, ...summary }) => summary),
+    getStall: async (id) => stalls.find((stall) => stall.id === id) ?? null,
+  };
 }
 
 describe('GET /health', () => {
@@ -40,13 +55,15 @@ describe('GET /health', () => {
 });
 
 describe('GET /stalls', () => {
-  it('returns every stall from the store', async () => {
+  it('returns every stall from the store, without dishes', async () => {
     const app = buildApp({ store: fakeStore([chickenRice, laksa]) });
 
     const res = await app.inject({ method: 'GET', url: '/stalls' });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual({ stalls: [chickenRice, laksa] });
+    const { stalls } = res.json();
+    expect(stalls.map((s: { name: string }) => s.name)).toEqual([chickenRice.name, laksa.name]);
+    expect(stalls[0]).not.toHaveProperty('dishes');
     await app.close();
   });
 
@@ -57,5 +74,34 @@ describe('GET /stalls', () => {
 
     expect(res.json()).toEqual({ stalls: [] });
     await app.close();
+  });
+});
+
+describe('GET /stalls/:id', () => {
+  const app = buildApp({ store: fakeStore([chickenRice, laksa]) });
+  afterAll(() => app.close());
+
+  it('returns the stall with its dishes', async () => {
+    const res = await app.inject({ method: 'GET', url: `/stalls/${chickenRice.id}` });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(chickenRice);
+  });
+
+  it('returns 404 for an unknown stall', async () => {
+    const res = await app.inject({
+      method: 'GET',
+      url: '/stalls/6f1c2a4e-0000-4000-8000-000000000999',
+    });
+
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toMatchObject({ error: 'Not Found', message: 'Stall not found' });
+  });
+
+  it('returns 400 when the id is not a UUID', async () => {
+    const res = await app.inject({ method: 'GET', url: '/stalls/not-a-uuid' });
+
+    expect(res.statusCode).toBe(400);
+    expect(res.json()).toMatchObject({ error: 'Bad Request' });
   });
 });
