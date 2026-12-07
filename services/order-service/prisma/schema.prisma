@@ -1,0 +1,63 @@
+// order-service database schema.
+// All tables live in the Postgres schema "orders", which only this service may touch.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  schemas  = ["orders"]
+}
+
+// Must match ORDER_STATUSES in @stallcall/shared (a test checks this).
+enum OrderStatus {
+  PENDING_PAYMENT
+  RECEIVED
+  PREPARING
+  READY
+  COLLECTED
+  CANCELLED
+
+  @@schema("orders")
+}
+
+model Order {
+  id           String      @id @default(uuid()) @db.Uuid
+  // Short label shown to customers and called out at the stall, e.g. "A042".
+  // Not unique forever: it cycles, so `id` is the real identifier.
+  orderNumber  String      @map("order_number")
+  // A stall in menu-service. Deliberately no foreign key: that table lives in
+  // another service's schema, which this service must not depend on.
+  stallId      String      @map("stall_id") @db.Uuid
+  customerName String      @map("customer_name")
+  status       OrderStatus @default(PENDING_PAYMENT)
+  totalCents   Int         @map("total_cents") // SGD, integer cents
+  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  items        OrderItem[]
+
+  // Serves "this stall's orders, filtered by status, newest first".
+  @@index([stallId, status, createdAt])
+  @@map("orders")
+  @@schema("orders")
+}
+
+model OrderItem {
+  id             String @id @default(uuid()) @db.Uuid
+  orderId        String @map("order_id") @db.Uuid
+  order          Order  @relation(fields: [orderId], references: [id], onDelete: Cascade)
+  // A dish in menu-service; no foreign key, for the same reason as stallId.
+  dishId         String @map("dish_id") @db.Uuid
+  // Copied at order time, so later menu changes (renames, price rises) never
+  // change what an existing order says or costs.
+  dishName       String @map("dish_name")
+  unitPriceCents Int    @map("unit_price_cents")
+  quantity       Int
+  notes          String @default("")
+
+  @@index([orderId])
+  @@map("order_items")
+  @@schema("orders")
+}
