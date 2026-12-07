@@ -1,9 +1,12 @@
-// Calls to the backend services. In development these go through the Vite
-// proxy (see vite.config.ts); a deployed build can point at the real service
-// with VITE_MENU_API_URL.
-const MENU_API: string = import.meta.env.VITE_MENU_API_URL ?? '/api/menu';
+import type { OrderStatus } from '@stallcall/shared';
 
-// These match the response schemas in menu-service (src/schemas.ts).
+// Calls to the backend services. In development these go through the Vite
+// proxy (see vite.config.ts); a deployed build can point at the real services
+// with VITE_MENU_API_URL and VITE_ORDER_API_URL.
+const MENU_API: string = import.meta.env.VITE_MENU_API_URL ?? '/api/menu';
+const ORDER_API: string = import.meta.env.VITE_ORDER_API_URL ?? '/api/order';
+
+// These match the schemas in menu-service and order-service (src/schemas.ts).
 // TODO(shared types): import them from @stallcall/shared instead of copying.
 export interface Stall {
   id: string;
@@ -28,31 +31,71 @@ export interface StallDetail extends Stall {
   dishes: Dish[];
 }
 
+export interface OrderItem {
+  id: string;
+  dishId: string;
+  dishName: string;
+  unitPriceCents: number;
+  quantity: number;
+  notes: string;
+}
+
+export interface Order {
+  id: string;
+  orderNumber: string; // "A001"
+  stallId: string;
+  customerName: string;
+  status: OrderStatus;
+  totalCents: number; // worked out by order-service
+  createdAt: string; // ISO 8601, UTC
+  updatedAt: string;
+  items: OrderItem[];
+}
+
+// What POST /orders takes. No total: the server works that out.
+export interface NewOrder {
+  stallId: string;
+  customerName: string;
+  items: Pick<OrderItem, 'dishId' | 'dishName' | 'unitPriceCents' | 'quantity'>[];
+}
+
 // A request that reached the server but got an error status back, so
 // screens can tell "not found" (404) apart from "something broke".
 export class ApiError extends Error {
   readonly status: number;
 
-  constructor(url: string, status: number) {
-    super(`GET ${url} failed with ${status}`);
+  constructor(method: string, url: string, status: number) {
+    super(`${method} ${url} failed with ${status}`);
     this.name = 'ApiError';
     this.status = status;
   }
 }
 
-async function getJson<T>(url: string): Promise<T> {
-  const res = await fetch(url);
+async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
+  const res = await fetch(url, init);
   // fetch only throws when the network fails; a 404 or 500 still "succeeds",
   // so check the status ourselves.
-  if (!res.ok) throw new ApiError(url, res.status);
+  if (!res.ok) throw new ApiError(init?.method ?? 'GET', url, res.status);
   return (await res.json()) as T;
 }
 
 export async function fetchStalls(): Promise<Stall[]> {
-  const body = await getJson<{ stalls: Stall[] }>(`${MENU_API}/stalls`);
+  const body = await requestJson<{ stalls: Stall[] }>(`${MENU_API}/stalls`);
   return body.stalls;
 }
 
 export function fetchStall(id: string): Promise<StallDetail> {
-  return getJson<StallDetail>(`${MENU_API}/stalls/${encodeURIComponent(id)}`);
+  return requestJson<StallDetail>(`${MENU_API}/stalls/${encodeURIComponent(id)}`);
+}
+
+export function fetchOrder(id: string): Promise<Order> {
+  return requestJson<Order>(`${ORDER_API}/orders/${encodeURIComponent(id)}`);
+}
+
+export function placeOrder(order: NewOrder): Promise<Order> {
+  return requestJson<Order>(`${ORDER_API}/orders`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(order),
+  });
 }

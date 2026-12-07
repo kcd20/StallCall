@@ -19,7 +19,11 @@ export const emptyCart: Cart = { stallId: null, items: [] };
 // order-service refuses more than 20 of one dish in an order.
 export const MAX_QUANTITY = 20;
 
-export type CartAction = { type: 'add'; stallId: string; dish: Dish };
+export type CartAction =
+  | { type: 'add'; stallId: string; dish: Dish }
+  | { type: 'increase'; dishId: string }
+  | { type: 'decrease'; dishId: string } // removes the dish at 0
+  | { type: 'clear' };
 
 // Works out the next cart from the current one; never changes `cart` itself.
 export function cartReducer(cart: Cart, action: CartAction): Cart {
@@ -48,7 +52,27 @@ export function cartReducer(cart: Cart, action: CartAction): Cart {
       };
       return { stallId, items: [...items, added] };
     }
+
+    case 'increase':
+      return changeQuantity(cart, action.dishId, +1);
+
+    case 'decrease':
+      return changeQuantity(cart, action.dishId, -1);
+
+    case 'clear':
+      return emptyCart;
   }
+}
+
+function changeQuantity(cart: Cart, dishId: string, by: number): Cart {
+  const items = cart.items
+    .map((item) =>
+      item.dishId === dishId
+        ? { ...item, quantity: Math.min(item.quantity + by, MAX_QUANTITY) }
+        : item,
+    )
+    .filter((item) => item.quantity > 0);
+  return items.length > 0 ? { ...cart, items } : emptyCart;
 }
 
 export function itemCount(cart: Cart): number {

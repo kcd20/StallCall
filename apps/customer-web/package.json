@@ -11,6 +11,7 @@
     "lint": "eslint src"
   },
   "dependencies": {
+    "@stallcall/shared": "*",
     "@stallcall/ui": "*",
     "@tanstack/react-query": "^5.108.6",
     "react": "^19.3.1",

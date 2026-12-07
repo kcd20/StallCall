@@ -79,6 +79,34 @@ describe('cart', () => {
     expect(before).toEqual(snapshot);
   });
 
+  it('steps a quantity up and down', () => {
+    let cart = add(add(emptyCart, rice), kailan);
+
+    cart = cartReducer(cart, { type: 'increase', dishId: 'dish-rice' });
+    cart = cartReducer(cart, { type: 'decrease', dishId: 'dish-kailan' });
+
+    expect(cart.items).toEqual([expect.objectContaining({ dishId: 'dish-rice', quantity: 2 })]);
+  });
+
+  it('empties the cart when the last dish goes down to 0', () => {
+    const cart = cartReducer(add(emptyCart, rice), { type: 'decrease', dishId: 'dish-rice' });
+
+    expect(cart).toEqual(emptyCart);
+  });
+
+  it(`does not step past ${MAX_QUANTITY}`, () => {
+    let cart = add(emptyCart, rice);
+    for (let i = 0; i < MAX_QUANTITY + 3; i++) {
+      cart = cartReducer(cart, { type: 'increase', dishId: 'dish-rice' });
+    }
+
+    expect(quantityOf(cart, 'dish-rice')).toBe(MAX_QUANTITY);
+  });
+
+  it('clears everything', () => {
+    expect(cartReducer(add(emptyCart, rice), { type: 'clear' })).toEqual(emptyCart);
+  });
+
   it('is empty to begin with', () => {
     expect(itemCount(emptyCart)).toBe(0);
     expect(totalCents(emptyCart)).toBe(0);

@@ -34,7 +34,7 @@ describe('StallList', () => {
     renderApp('/');
     await screen.findByRole('article');
 
-    expect(fetch).toHaveBeenCalledWith(STALLS_URL);
+    expect(fetch.mock.calls[0]?.[0]).toBe(STALLS_URL);
   });
 
   it('shows each stall with its number, cuisine and typical wait', async () => {
