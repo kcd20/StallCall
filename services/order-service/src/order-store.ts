@@ -1,7 +1,7 @@
 import type { Db } from './db.js';
 import { Prisma } from './generated/prisma/client.js';
 import { formatOrderNumber } from './order-number.js';
-import type { CreateOrderBody, Order, OrderStatus } from './schemas.js';
+import type { Checkout, CreateOrderBody, Order, OrderStatus } from './schemas.js';
 
 // What the routes hand the store: the validated body plus the total the
 // server worked out.
@@ -9,10 +9,22 @@ export interface NewOrder extends CreateOrderBody {
   totalCents: number;
 }
 
+// What the routes hand the store for a multi-stall checkout: one order per
+// stall with the totals the server worked out.
+export interface NewCheckout {
+  customerName: string;
+  totalCents: number;
+  orders: Omit<NewOrder, 'customerName'>[];
+}
+
 // Everything the routes need from the database. Routes depend on this
 // interface, so tests can pass an in-memory fake instead of Postgres.
 export interface OrderStore {
   createOrder(order: NewOrder): Promise<Order>;
+  // Creates the checkout and all its orders together: all or nothing.
+  createCheckout(checkout: NewCheckout): Promise<Checkout>;
+  // null when no checkout has this id.
+  getCheckout(id: string): Promise<Checkout | null>;
   // null when no order has this id.
   getOrder(id: string): Promise<Order | null>;
   // Newest first; all statuses when `status` is undefined.
@@ -24,6 +36,7 @@ export interface OrderStore {
 
 const orderFields = {
   id: true,
+  checkoutId: true,
   orderNumber: true,
   stallId: true,
   customerName: true,
@@ -50,14 +63,36 @@ function toApi<T extends { createdAt: Date; updatedAt: Date }>(row: T) {
   return { ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() };
 }
 
+function checkoutToApi<O extends { createdAt: Date; updatedAt: Date }>(row: {
+  id: string;
+  totalCents: number;
+  createdAt: Date;
+  orders: O[];
+}) {
+  return { ...row, createdAt: row.createdAt.toISOString(), orders: row.orders.map(toApi) };
+}
+
+const checkoutFields = {
+  id: true,
+  totalCents: true,
+  createdAt: true,
+  // Order numbers are handed out in request order, so this keeps that order
+  // (except across the Z999 → A001 wrap, which only affects display order).
+  orders: { select: orderFields, orderBy: { orderNumber: 'asc' } },
+} as const;
+
 export function createPrismaOrderStore(db: Db): OrderStore {
+  // The next `count` order numbers, from the sequence created in the
+  // order_number_sequence migration. Postgres returns bigints.
+  async function nextOrderNumbers(count: number): Promise<string[]> {
+    const rows = await db.$queryRaw<{ value: bigint }[]>`
+      SELECT nextval('orders.order_number_seq') AS value FROM generate_series(1, ${count})`;
+    return rows.map((row) => formatOrderNumber(Number(row.value))).sort();
+  }
+
   return {
     async createOrder({ items, ...order }) {
-      // Next value from the sequence created in the order_number_sequence
-      // migration. Postgres returns it as a bigint.
-      const rows = await db.$queryRaw<{ value: bigint }[]>`
-        SELECT nextval('orders.order_number_seq') AS value`;
-      const orderNumber = formatOrderNumber(Number(rows[0]!.value));
+      const orderNumber = (await nextOrderNumbers(1))[0]!;
 
       // One create call inserts the order and its items together: either all
       // rows are saved or none are.
@@ -66,6 +101,34 @@ export function createPrismaOrderStore(db: Db): OrderStore {
         select: orderFields,
       });
       return toApi(row);
+    },
+
+    async createCheckout({ customerName, totalCents, orders }) {
+      const numbers = await nextOrderNumbers(orders.length);
+
+      // One nested create: Prisma runs it as a single transaction, so the
+      // checkout, every stall's order and every item are saved, or none are.
+      // (Sequence numbers used by a failed attempt are skipped, which is fine.)
+      const row = await db.checkout.create({
+        data: {
+          totalCents,
+          orders: {
+            create: orders.map(({ items, ...order }, i) => ({
+              ...order,
+              customerName,
+              orderNumber: numbers[i]!,
+              items: { create: items },
+            })),
+          },
+        },
+        select: checkoutFields,
+      });
+      return checkoutToApi(row);
+    },
+
+    async getCheckout(id) {
+      const row = await db.checkout.findUnique({ where: { id }, select: checkoutFields });
+      return row ? checkoutToApi(row) : null;
     },
 
     async getOrder(id) {

@@ -11,6 +11,9 @@ import { checkTransition } from './order-status.js';
 import type { OrderStore } from './order-store.js';
 import { calculateTotalCents } from './pricing.js';
 import {
+  CheckoutParamsSchema,
+  CheckoutSchema,
+  CreateCheckoutBodySchema,
   CreateOrderBodySchema,
   ErrorSchema,
   HealthSchema,
@@ -80,6 +83,55 @@ function routes(store: OrderStore): FastifyPluginAsyncZod {
         // newStatus: PENDING_PAYMENT) to RabbitMQ here.
 
         return reply.code(201).send(order);
+      },
+    );
+
+    app.post(
+      '/checkouts',
+      {
+        schema: {
+          tags: ['checkouts'],
+          summary: 'Place orders at several stalls at once, paid for together',
+          description:
+            'Creates one PENDING_PAYMENT order per stall, all linked to one checkout whose ' +
+            'total is what the customer pays. Either every order is created or none is.',
+          body: CreateCheckoutBodySchema,
+          response: { 201: CheckoutSchema, 400: ErrorSchema },
+        },
+      },
+      async (request, reply) => {
+        const { customerName } = request.body;
+        const orders = request.body.orders.map((order) => ({
+          ...order,
+          totalCents: calculateTotalCents(order.items),
+        }));
+        const checkout = await store.createCheckout({
+          customerName,
+          orders,
+          totalCents: orders.reduce((sum, order) => sum + order.totalCents, 0),
+        });
+
+        // TODO(week 3): publish OrderStatusChanged for each order, as POST /orders does.
+        // TODO(payment): payment-service charges checkout.totalCents once.
+
+        return reply.code(201).send(checkout);
+      },
+    );
+
+    app.get(
+      '/checkouts/:id',
+      {
+        schema: {
+          tags: ['checkouts'],
+          summary: 'Get a checkout with each stall’s order and the total',
+          params: CheckoutParamsSchema,
+          response: { 200: CheckoutSchema, 400: ErrorSchema, 404: ErrorSchema },
+        },
+      },
+      async (request, reply) => {
+        const checkout = await store.getCheckout(request.params.id);
+        if (!checkout) return reply.code(404).send(notFound('Checkout not found'));
+        return checkout;
       },
     );
 

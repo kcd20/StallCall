@@ -1,27 +1,45 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import { formatOrderNumber } from './order-number.js';
-import type { OrderStore } from './order-store.js';
-import type { Order } from './schemas.js';
+import type { NewOrder, OrderStore } from './order-store.js';
+import type { Checkout, Order } from './schemas.js';
 
-// An in-memory stand-in for Postgres: same interface, orders in an array.
+// An in-memory stand-in for Postgres: same interface, rows in arrays.
 function fakeStore(): OrderStore {
   const orders: Order[] = [];
+  const checkouts: Omit<Checkout, 'orders'>[] = [];
+
+  function addOrder({ items, ...order }: NewOrder, checkoutId: string | null): Order {
+    const now = new Date().toISOString();
+    const created: Order = {
+      ...order,
+      id: crypto.randomUUID(),
+      checkoutId,
+      orderNumber: formatOrderNumber(orders.length + 1),
+      status: 'PENDING_PAYMENT',
+      createdAt: now,
+      updatedAt: now,
+      items: items.map((item) => ({ id: crypto.randomUUID(), ...item })),
+    };
+    orders.push(created);
+    return created;
+  }
+
+  function withOrders(checkout: Omit<Checkout, 'orders'>): Checkout {
+    return { ...checkout, orders: orders.filter((o) => o.checkoutId === checkout.id) };
+  }
 
   return {
-    createOrder: async ({ items, ...order }) => {
-      const now = new Date().toISOString();
-      const created: Order = {
-        ...order,
-        id: crypto.randomUUID(),
-        orderNumber: formatOrderNumber(orders.length + 1),
-        status: 'PENDING_PAYMENT',
-        createdAt: now,
-        updatedAt: now,
-        items: items.map((item) => ({ id: crypto.randomUUID(), ...item })),
-      };
-      orders.push(created);
-      return created;
+    createOrder: async (order) => addOrder(order, null),
+    createCheckout: async ({ customerName, totalCents, orders: stallOrders }) => {
+      const checkout = { id: crypto.randomUUID(), totalCents, createdAt: new Date().toISOString() };
+      checkouts.push(checkout);
+      for (const order of stallOrders) addOrder({ ...order, customerName }, checkout.id);
+      return withOrders(checkout);
+    },
+    getCheckout: async (id) => {
+      const checkout = checkouts.find((c) => c.id === id);
+      return checkout ? withOrders(checkout) : null;
     },
     getOrder: async (id) => orders.find((order) => order.id === id) ?? null,
     listStallOrders: async (stallId, status) =>
@@ -288,6 +306,147 @@ describe('PATCH /orders/:id/status', () => {
   });
 });
 
+describe('POST /checkouts', () => {
+  const LAKSA_STALL = '6f1c2a4e-0000-4000-8000-000000000002';
+  const app = buildApp({ store: fakeStore() });
+  afterAll(() => app.close());
+
+  // Chicken rice stall: 2 × 450 + 1 × 180 = 1080. Laksa stall: 1 × 650 = 650.
+  const validCheckout = {
+    customerName: 'Mei Ling',
+    orders: [
+      { stallId: STALL_ID, items: validOrder.items },
+      {
+        stallId: LAKSA_STALL,
+        items: [
+          {
+            dishId: '6f1c2a4e-0000-4000-8000-0000000000b1',
+            dishName: 'Katong Laksa',
+            unitPriceCents: 650,
+            quantity: 1,
+          },
+        ],
+      },
+    ],
+  };
+
+  function checkout(payload: object) {
+    return app.inject({ method: 'POST', url: '/checkouts', payload });
+  }
+
+  it('creates one PENDING_PAYMENT order per stall and a grand total', async () => {
+    const res = await checkout(validCheckout);
+
+    expect(res.statusCode).toBe(201);
+    const body = res.json() as Checkout;
+    expect(body.totalCents).toBe(1730);
+    expect(body.orders).toHaveLength(2);
+    expect(body.orders.map((o) => [o.stallId, o.totalCents, o.status])).toEqual([
+      [STALL_ID, 1080, 'PENDING_PAYMENT'],
+      [LAKSA_STALL, 650, 'PENDING_PAYMENT'],
+    ]);
+    expect(body.orders.every((o) => o.checkoutId === body.id)).toBe(true);
+    expect(body.orders.every((o) => o.customerName === 'Mei Ling')).toBe(true);
+    expect(new Set(body.orders.map((o) => o.orderNumber)).size).toBe(2);
+  });
+
+  it("puts each order in its own stall's list, linked to the checkout", async () => {
+    const body = (await checkout(validCheckout)).json() as Checkout;
+    const laksaOrder = body.orders.find((o) => o.stallId === LAKSA_STALL)!;
+
+    const list = await app.inject({ method: 'GET', url: `/stalls/${LAKSA_STALL}/orders` });
+    const one = await app.inject({ method: 'GET', url: `/orders/${laksaOrder.id}` });
+
+    expect(list.json().orders.map((o: Order) => o.id)).toContain(laksaOrder.id);
+    expect(list.json().orders.every((o: Order) => o.stallId === LAKSA_STALL)).toBe(true);
+    expect(one.json().checkoutId).toBe(body.id);
+  });
+
+  it('ignores totals sent by the client', async () => {
+    const res = await checkout({
+      ...validCheckout,
+      totalCents: 1,
+      orders: validCheckout.orders.map((o) => ({ ...o, totalCents: 1 })),
+    });
+
+    expect(res.json().totalCents).toBe(1730);
+  });
+
+  const tooManyStalls = Array.from({ length: 11 }, (_, i) => ({
+    stallId: `6f1c2a4e-0000-4000-8000-${String(i).padStart(12, '0')}`,
+    items: validOrder.items,
+  }));
+
+  it.each([
+    ['no orders', { ...validCheckout, orders: [] }],
+    [
+      'the same stall twice',
+      { ...validCheckout, orders: [validCheckout.orders[0], validCheckout.orders[0]] },
+    ],
+    ['a stall with no items', { ...validCheckout, orders: [{ stallId: STALL_ID, items: [] }] }],
+    ['more than 10 stalls', { ...validCheckout, orders: tooManyStalls }],
+    ['a blank customer name', { ...validCheckout, customerName: ' ' }],
+  ])('returns 400 for %s', async (_label, payload) => {
+    const res = await checkout(payload);
+
+    expect(res.statusCode).toBe(400);
+  });
+
+  it('explains why a stall cannot appear twice', async () => {
+    const res = await checkout({
+      ...validCheckout,
+      orders: [validCheckout.orders[0], validCheckout.orders[0]],
+    });
+
+    expect(res.json().message).toMatch(/Each stall may appear only once/);
+  });
+});
+
+describe('GET /checkouts/:id', () => {
+  const app = buildApp({ store: fakeStore() });
+  afterAll(() => app.close());
+
+  it('returns a checkout that was created, with its orders', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/checkouts',
+      payload: {
+        customerName: 'Mei Ling',
+        orders: [{ stallId: STALL_ID, items: validOrder.items }],
+      },
+    });
+
+    const res = await app.inject({ method: 'GET', url: `/checkouts/${created.json().id}` });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(created.json());
+  });
+
+  it('shows status changes made to its orders', async () => {
+    const created = await app.inject({
+      method: 'POST',
+      url: '/checkouts',
+      payload: {
+        customerName: 'Mei Ling',
+        orders: [{ stallId: STALL_ID, items: validOrder.items }],
+      },
+    });
+    const orderId = created.json().orders[0].id;
+    await setStatus(app, orderId, 'RECEIVED');
+
+    const res = await app.inject({ method: 'GET', url: `/checkouts/${created.json().id}` });
+
+    expect(res.json().orders[0].status).toBe('RECEIVED');
+  });
+
+  it('returns 404 for an unknown checkout', async () => {
+    const res = await app.inject({ method: 'GET', url: `/checkouts/${UNKNOWN_ID}` });
+
+    expect(res.statusCode).toBe(404);
+    expect(res.json()).toMatchObject({ message: 'Checkout not found' });
+  });
+});
+
 describe('API docs', () => {
   const app = buildApp({ store: fakeStore() });
   afterAll(() => app.close());
@@ -297,7 +456,13 @@ describe('API docs', () => {
 
     expect(res.statusCode).toBe(200);
     expect(Object.keys(res.json().paths)).toEqual(
-      expect.arrayContaining(['/health', '/orders', '/orders/{id}']),
+      expect.arrayContaining([
+        '/health',
+        '/orders',
+        '/orders/{id}',
+        '/checkouts',
+        '/checkouts/{id}',
+      ]),
     );
   });
 });

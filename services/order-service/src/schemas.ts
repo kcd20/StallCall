@@ -9,24 +9,46 @@ export const OrderStatusSchema = z.enum(ORDER_STATUSES);
 
 // --- Request bodies ---
 
+// One line of an order, as sent by the client.
+const OrderItemInputSchema = z.object({
+  dishId: z.uuid(),
+  // TODO(menu-check): dishName and unitPriceCents are taken from the
+  // client for now. Later, look them up in menu-service so a client can't
+  // set its own prices. (No calls between services yet.)
+  dishName: z.string().trim().min(1).max(100),
+  unitPriceCents: z.int().positive().max(100_000).describe('SGD in integer cents'),
+  quantity: z.int().min(1).max(20),
+  notes: z.string().trim().max(200).default('').describe('e.g. "no chilli"'),
+});
+
+const CustomerNameSchema = z
+  .string()
+  .trim()
+  .min(1)
+  .max(50)
+  .describe('Called out when the order is ready');
+
+const OrderItemsInputSchema = z.array(OrderItemInputSchema).min(1).max(20);
+
 export const CreateOrderBodySchema = z.object({
   stallId: z.uuid(),
-  customerName: z.string().trim().min(1).max(50).describe('Called out when the order is ready'),
-  items: z
-    .array(
-      z.object({
-        dishId: z.uuid(),
-        // TODO(menu-check): dishName and unitPriceCents are taken from the
-        // client for now. Later, look them up in menu-service so a client can't
-        // set its own prices. (No calls between services yet.)
-        dishName: z.string().trim().min(1).max(100),
-        unitPriceCents: z.int().positive().max(100_000).describe('SGD in integer cents'),
-        quantity: z.int().min(1).max(20),
-        notes: z.string().trim().max(200).default('').describe('e.g. "no chilli"'),
-      }),
-    )
+  customerName: CustomerNameSchema,
+  items: OrderItemsInputSchema,
+});
+
+// A stall can only appear once: its dishes all go in one order.
+export const MAX_STALLS_PER_CHECKOUT = 10;
+
+export const CreateCheckoutBodySchema = z.object({
+  customerName: CustomerNameSchema,
+  orders: z
+    .array(z.object({ stallId: z.uuid(), items: OrderItemsInputSchema }))
     .min(1)
-    .max(20),
+    .max(MAX_STALLS_PER_CHECKOUT)
+    .refine((orders) => new Set(orders.map((o) => o.stallId)).size === orders.length, {
+      message: 'Each stall may appear only once; put all its dishes in one order',
+    })
+    .describe('One entry per stall'),
 });
 
 export const UpdateStatusBodySchema = z.object({
@@ -56,6 +78,7 @@ export const OrderItemSchema = z.object({
 
 export const OrderSchema = z.object({
   id: z.uuid(),
+  checkoutId: z.uuid().nullable().describe('The checkout it was placed in; null if placed alone'),
   orderNumber: z.string().describe('Short label, e.g. "A042"; not unique forever'),
   stallId: z.uuid(),
   customerName: z.string(),
@@ -74,6 +97,17 @@ export const OrderParamsSchema = z.object({
   id: z.uuid().describe('Order id'),
 });
 
+export const CheckoutSchema = z.object({
+  id: z.uuid(),
+  totalCents: z.int().describe('What the customer pays: the sum of its orders, in cents'),
+  createdAt: z.iso.datetime().describe('UTC'),
+  orders: z.array(OrderSchema).describe('One order per stall'),
+});
+
+export const CheckoutParamsSchema = z.object({
+  id: z.uuid().describe('Checkout id'),
+});
+
 // Same shape as Fastify's built-in errors, so clients see one error format.
 export const ErrorSchema = z.object({
   statusCode: z.int(),
@@ -88,5 +122,7 @@ export const HealthSchema = z.object({
 
 // z.output: the shape after defaults (notes: '') are filled in.
 export type CreateOrderBody = z.output<typeof CreateOrderBodySchema>;
+export type CreateCheckoutBody = z.output<typeof CreateCheckoutBodySchema>;
+export type Checkout = z.infer<typeof CheckoutSchema>;
 export type Order = z.infer<typeof OrderSchema>;
 export type OrderStatus = z.infer<typeof OrderStatusSchema>;
