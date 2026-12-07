@@ -1,0 +1,50 @@
+.button {
+  height: 52px;
+  padding: 0 26px;
+  border: none;
+  border-radius: 26px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  font: 700 17px var(--font-body);
+  white-space: nowrap;
+  cursor: pointer;
+  transition:
+    filter 120ms ease,
+    transform 120ms ease;
+}
+
+.button:hover:not(:disabled) {
+  filter: brightness(0.93);
+}
+
+.button:active:not(:disabled) {
+  transform: translateY(1px);
+}
+
+/* Keyboard focus only: mouse clicks don't show the ring. */
+.button:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.primary {
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.secondary {
+  background: var(--color-accent-soft);
+  color: var(--color-accent-ink);
+}
+
+.pay {
+  background: var(--color-ink);
+  color: var(--color-bg);
+}

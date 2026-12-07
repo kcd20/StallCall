@@ -1,0 +1,35 @@
+.add {
+  width: 44px;
+  height: 44px;
+  padding: 0;
+  border: none;
+  border-radius: 50%;
+  display: inline-grid;
+  place-items: center;
+  flex: none;
+  background: var(--color-accent);
+  color: #fff;
+  font: 600 26px / 1 var(--font-body);
+  cursor: pointer;
+  transition:
+    filter 120ms ease,
+    transform 120ms ease;
+}
+
+.add:hover:not(:disabled) {
+  filter: brightness(0.93);
+}
+
+.add:active:not(:disabled) {
+  transform: scale(0.94);
+}
+
+.add:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.add:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
