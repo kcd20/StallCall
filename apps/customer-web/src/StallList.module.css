@@ -1,0 +1,128 @@
+/* Stall list, following screens C2 / C2b of the design. */
+
+.centre + .centre {
+  margin-top: 28px;
+}
+
+.header {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 4px 0 14px;
+}
+
+.header h1 {
+  margin: 0;
+  font: 800 22px/1.1 var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.header p {
+  margin: 0;
+  font-weight: 500;
+  font-size: 14px;
+  color: var(--color-ink-muted);
+}
+
+.list {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+
+.cardLink {
+  display: block;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 24px;
+}
+
+.cardLink:hover .card {
+  border-color: var(--color-ink-muted);
+}
+
+.cardLink:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px 16px;
+  background: var(--color-card);
+  border: 1px solid var(--color-line);
+  border-radius: 24px;
+}
+
+.card[data-open='false'] {
+  opacity: 0.6;
+}
+
+.top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.name {
+  margin: 0;
+  flex: 1;
+  font: 700 18px/1.2 var(--font-body);
+}
+
+.closed {
+  height: 30px;
+  padding: 0 12px;
+  border-radius: var(--radius-pill);
+  display: inline-flex;
+  align-items: center;
+  background: var(--color-sunk);
+  color: var(--color-ink-muted);
+  font-weight: 700;
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.meta {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--color-ink-muted);
+}
+
+.number {
+  color: var(--color-ink);
+}
+
+.tag {
+  height: 26px;
+  padding: 0 10px;
+  border-radius: 13px;
+  display: inline-flex;
+  align-items: center;
+  background: var(--color-sunk);
+}
+
+/* Loading skeleton */
+.bone {
+  display: block;
+  border-radius: 999px;
+  background: var(--color-sunk);
+}
+
+.srOnly {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  overflow: hidden;
+  clip-path: inset(50%);
+  white-space: nowrap;
+}

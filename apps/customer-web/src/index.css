@@ -8,50 +8,11 @@ body {
   margin: 0;
 }
 
-.placeholder {
-  min-height: 100vh;
-  display: grid;
-  place-content: center;
-  text-align: center;
-  padding: 1.5rem;
-}
-
-.placeholder h1 {
-  margin: 0;
-  font-family: var(--font-display);
-  font-weight: 800;
-  letter-spacing: -0.03em;
-  font-size: clamp(2rem, 8vw, 3.5rem);
-}
-
-.placeholder p {
-  margin: 0.5rem 0 0;
-  font-size: 1.25rem;
-  color: var(--color-ink-muted);
-}
-
-/* Temporary component preview, removed with the placeholder page. */
-.preview {
+/* One phone-width column, centred on wider screens. */
+.page {
   box-sizing: border-box;
-  /* Never wider than the screen (minus the page padding), so rows wrap. */
-  max-width: min(26rem, calc(100vw - 3rem));
-  margin-top: 2rem;
-  padding: 1.25rem;
-  display: grid;
-  gap: 1rem;
-  background: var(--color-card);
-  border: 1px solid var(--color-line);
-  border-radius: var(--radius-card);
-  text-align: left;
-}
-
-.row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 0.75rem;
-}
-
-.row.dish {
-  justify-content: space-between;
+  max-width: 30rem;
+  min-height: 100vh;
+  margin: 0 auto;
+  padding: 20px 20px 32px;
 }

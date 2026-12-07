@@ -1,0 +1,146 @@
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import type { Stall } from './api.ts';
+import { jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
+
+function makeStall(overrides: Partial<Stall>): Stall {
+  return {
+    id: crypto.randomUUID(),
+    name: 'Ah Kow Chicken Rice',
+    stallNumber: '#01-05',
+    hawkerCentre: 'Maxwell Food Centre',
+    cuisine: 'Chicken Rice',
+    isOpen: true,
+    avgPrepMinutes: 5,
+    ...overrides,
+  };
+}
+
+const STALLS_URL = '/api/menu/stalls';
+
+describe('StallList', () => {
+  it('shows a loading state while stalls are on their way', () => {
+    mockFetch({ [STALLS_URL]: () => new Promise(() => {}) }); // never answers
+
+    renderApp('/');
+
+    expect(screen.getByRole('status')).toHaveTextContent('Loading stalls');
+  });
+
+  it('asks menu-service for the stalls', async () => {
+    const fetch = mockFetch({ [STALLS_URL]: () => jsonResponse({ stalls: [makeStall({})] }) });
+
+    renderApp('/');
+    await screen.findByRole('article');
+
+    expect(fetch).toHaveBeenCalledWith(STALLS_URL);
+  });
+
+  it('shows each stall with its number, cuisine and typical wait', async () => {
+    mockFetch({
+      [STALLS_URL]: () =>
+        jsonResponse({
+          stalls: [
+            makeStall({ name: 'Ah Kow Chicken Rice', stallNumber: '#01-05', avgPrepMinutes: 5 }),
+            makeStall({ name: 'Katong Laksa', stallNumber: '#01-42', cuisine: 'Laksa' }),
+          ],
+        }),
+    });
+
+    renderApp('/');
+
+    const card = await screen.findByRole('article', { name: 'Ah Kow Chicken Rice' });
+    expect(card).toHaveTextContent('#01-05');
+    expect(card).toHaveTextContent('Chicken Rice');
+    expect(within(card).getByText('About 5 minutes')).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Katong Laksa' })).toHaveTextContent('Laksa');
+  });
+
+  it('groups stalls under their hawker centre with an open count', async () => {
+    mockFetch({
+      [STALLS_URL]: () =>
+        jsonResponse({
+          stalls: [
+            makeStall({ name: 'Open One' }),
+            makeStall({ name: 'Closed One', isOpen: false }),
+            makeStall({ name: 'Elsewhere', hawkerCentre: 'Old Airport Road' }),
+          ],
+        }),
+    });
+
+    renderApp('/');
+
+    const maxwell = await screen.findByRole('region', { name: 'Maxwell Food Centre' });
+    expect(maxwell).toHaveTextContent('1 of 2 stalls open');
+    expect(within(maxwell).getAllByRole('article')).toHaveLength(2);
+    expect(screen.getByRole('region', { name: 'Old Airport Road' })).toHaveTextContent(
+      '1 of 1 stalls open',
+    );
+  });
+
+  it('marks closed stalls and lists them after the open ones', async () => {
+    mockFetch({
+      [STALLS_URL]: () =>
+        jsonResponse({
+          stalls: [
+            makeStall({ name: 'Closed Stall', isOpen: false }),
+            makeStall({ name: 'Open Stall' }),
+          ],
+        }),
+    });
+
+    renderApp('/');
+
+    await screen.findByRole('article', { name: 'Open Stall' });
+    const names = screen.getAllByRole('article').map((card) => card.getAttribute('aria-label'));
+    expect(names).toEqual(['Open Stall', 'Closed Stall']);
+    const closed = screen.getByRole('article', { name: 'Closed Stall' });
+    expect(closed).toHaveTextContent('Closed');
+    expect(within(closed).queryByText(/About \d+ minutes?/)).not.toBeInTheDocument();
+  });
+
+  it('links each stall to its menu', async () => {
+    const stall = makeStall({ name: 'Katong Laksa' });
+    mockFetch({ [STALLS_URL]: () => jsonResponse({ stalls: [stall] }) });
+
+    renderApp('/');
+
+    const link = await screen.findByRole('link', { name: /Katong Laksa/ });
+    expect(link).toHaveAttribute('href', `/stalls/${stall.id}`);
+  });
+
+  it('says so when there are no stalls', async () => {
+    mockFetch({ [STALLS_URL]: () => jsonResponse({ stalls: [] }) });
+
+    renderApp('/');
+
+    expect(await screen.findByRole('heading', { name: 'No stalls yet' })).toBeInTheDocument();
+  });
+
+  it('shows an error with a Retry button that loads the stalls again', async () => {
+    mockFetch({
+      [STALLS_URL]: [
+        () => jsonResponse({ message: 'boom' }, 500),
+        () => jsonResponse({ stalls: [makeStall({ name: 'Back Again' })] }),
+      ],
+    });
+    const user = userEvent.setup();
+
+    renderApp('/');
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t load stalls');
+    await user.click(screen.getByRole('button', { name: 'Retry' }));
+
+    expect(await screen.findByRole('article', { name: 'Back Again' })).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('shows the error when the network itself fails', async () => {
+    mockFetch({ [STALLS_URL]: () => Promise.reject(new TypeError('Failed to fetch')) });
+
+    renderApp('/');
+
+    expect(await screen.findByRole('alert')).toBeInTheDocument();
+  });
+});
