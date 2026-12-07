@@ -96,6 +96,47 @@
   font: 800 18px var(--font-display);
 }
 
+/* Dish picture with the button on its corner (screen C3 of the design). */
+.photo {
+  position: relative;
+  width: 92px;
+  height: 92px;
+  flex: none;
+  /* Room for the button hanging off the corner and below the photo. */
+  margin: 0 6px 22px 0;
+}
+
+.photo img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: 18px;
+  background: var(--color-sunk);
+}
+
+.dish[data-available='false'] .photo img {
+  opacity: 0.45;
+}
+
+/* The + button and the stepper it turns into sit at the photo's bottom-right,
+   hanging below it so they only cover the bottom edge of the food. */
+.photoAction {
+  position: absolute;
+  right: -6px;
+  bottom: -26px;
+}
+
+/* A ring in the page colour separates the button from the picture. */
+.photoAction > * {
+  box-shadow: 0 0 0 3px var(--color-bg);
+}
+
+.photoAction[data-kind='sold-out'] {
+  right: 50%;
+  bottom: 8px;
+  transform: translateX(50%);
+}
+
 /* Replaces the + button once the dish is in the order: − 2 + in ink. */
 .stepper {
   height: 44px;

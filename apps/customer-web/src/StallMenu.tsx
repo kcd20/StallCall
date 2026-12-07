@@ -125,7 +125,23 @@ function DishRow({ dish, stall }: { dish: Dish; stall: StallDetail }) {
         {dish.description && <p className={styles.description}>{dish.description}</p>}
         <p className={styles.price}>{formatPrice(dish.priceCents)}</p>
       </div>
-      {action}
+      {dish.imageUrl ? (
+        // As in the design: the button sits on the picture's bottom-right corner.
+        <div className={styles.photo}>
+          {/* alt="": the dish name is right beside it, so the picture adds nothing to read out. */}
+          <img src={dish.imageUrl} alt="" width={92} height={92} loading="lazy" />
+          {action && (
+            <div
+              className={styles.photoAction}
+              data-kind={!dish.isAvailable ? 'sold-out' : quantity > 0 ? 'stepper' : 'add'}
+            >
+              {action}
+            </div>
+          )}
+        </div>
+      ) : (
+        action
+      )}
     </article>
   );
 }

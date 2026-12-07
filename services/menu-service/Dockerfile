@@ -14,6 +14,7 @@ COPY services/menu-service/package.json services/menu-service/
 RUN npm ci --omit=dev -w @stallcall/menu-service && npm cache clean --force
 COPY --from=build /repo/packages/shared/dist packages/shared/dist
 COPY --from=build /repo/services/menu-service/dist services/menu-service/dist
+COPY services/menu-service/public services/menu-service/public
 USER node
 WORKDIR /repo/services/menu-service
 ENV PORT=4001

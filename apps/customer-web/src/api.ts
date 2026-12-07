@@ -96,8 +96,18 @@ export async function fetchStalls(): Promise<Stall[]> {
   return body.stalls;
 }
 
-export function fetchStall(id: string): Promise<StallDetail> {
-  return requestJson<StallDetail>(`${MENU_API}/stalls/${encodeURIComponent(id)}`);
+export async function fetchStall(id: string): Promise<StallDetail> {
+  const stall = await requestJson<StallDetail>(`${MENU_API}/stalls/${encodeURIComponent(id)}`);
+  return {
+    ...stall,
+    dishes: stall.dishes.map((dish) => ({ ...dish, imageUrl: resolveImageUrl(dish.imageUrl) })),
+  };
+}
+
+// menu-service gives either a full URL or a path on itself
+// ("/images/dishes/laksa.svg"); paths are fetched through MENU_API.
+function resolveImageUrl(imageUrl: string | null): string | null {
+  return imageUrl?.startsWith('/') ? `${MENU_API}${imageUrl}` : imageUrl;
 }
 
 export function fetchOrder(id: string): Promise<Order> {

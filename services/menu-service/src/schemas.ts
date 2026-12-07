@@ -20,7 +20,10 @@ export const DishSchema = z.object({
   description: z.string(),
   priceCents: z.int().nonnegative().describe('SGD in integer cents: 450 means S$4.50'),
   isAvailable: z.boolean(),
-  imageUrl: z.string().nullable(),
+  imageUrl: z
+    .string()
+    .nullable()
+    .describe('A full URL, or a path on this service such as /images/dishes/laksa.svg'),
 });
 
 export const StallDetailSchema = StallSummarySchema.extend({

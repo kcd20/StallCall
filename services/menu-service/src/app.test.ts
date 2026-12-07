@@ -274,6 +274,31 @@ describe('PATCH /dishes/:id', () => {
   });
 });
 
+describe('GET /images/...', () => {
+  const app = buildApp({ store: fakeStore([]) });
+  afterAll(() => app.close());
+
+  it('serves dish pictures', async () => {
+    const res = await app.inject({ method: 'GET', url: '/images/dishes/half-chicken.jpg' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.headers['content-type']).toBe('image/jpeg');
+    expect(res.headers['cache-control']).toBe('public, max-age=86400');
+  });
+
+  it('returns 404 for a picture that does not exist', async () => {
+    const res = await app.inject({ method: 'GET', url: '/images/dishes/nope.svg' });
+
+    expect(res.statusCode).toBe(404);
+  });
+
+  it('serves nothing outside the pictures folder', async () => {
+    const res = await app.inject({ method: 'GET', url: '/images/../package.json' });
+
+    expect(res.statusCode).toBe(404);
+  });
+});
+
 describe('API docs', () => {
   const app = buildApp({ store: fakeStore([]) });
   afterAll(() => app.close());

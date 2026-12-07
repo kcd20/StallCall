@@ -170,4 +170,39 @@ describe('StallMenu', () => {
 
     expect(orderBar()).toHaveAccessibleName('View order, 2 items, S$11.00');
   });
+
+  it("shows dish pictures, loading menu-service's own through the proxy", async () => {
+    serveStall(
+      makeStall({
+        dishes: [
+          makeDish({ name: 'Half Chicken', imageUrl: '/images/dishes/half-chicken.svg' }),
+          makeDish({ name: 'Laksa', imageUrl: 'https://cdn.example.com/laksa.jpg' }),
+          makeDish({ name: 'Kopi', imageUrl: null }),
+        ],
+      }),
+    );
+
+    renderApp(`/stalls/${STALL_ID}`);
+
+    const picture = (name: string) =>
+      screen.getByRole('article', { name }).querySelector('img')?.getAttribute('src');
+    await screen.findByRole('article', { name: 'Half Chicken' });
+    expect(picture('Half Chicken')).toBe('/api/menu/images/dishes/half-chicken.svg');
+    expect(picture('Laksa')).toBe('https://cdn.example.com/laksa.jpg');
+    expect(picture('Kopi')).toBeUndefined();
+  });
+
+  it('keeps the + button usable on a dish with a picture', async () => {
+    serveStall(
+      makeStall({
+        dishes: [makeDish({ name: 'Half Chicken', imageUrl: '/images/dishes/half-chicken.svg' })],
+      }),
+    );
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}`);
+
+    await user.click(await screen.findByRole('button', { name: 'Add Half Chicken' }));
+
+    expect(screen.getByRole('button', { name: 'One more Half Chicken' })).toBeInTheDocument();
+  });
 });

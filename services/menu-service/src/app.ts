@@ -1,6 +1,8 @@
+import fastifyStatic from '@fastify/static';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import Fastify, { type FastifyServerOptions } from 'fastify';
+import path from 'node:path';
 import {
   jsonSchemaTransform,
   serializerCompiler,
@@ -24,6 +26,10 @@ import {
 
 export const SERVICE_NAME = 'menu-service';
 
+// Dish pictures, served at /images/... (e.g. /images/dishes/laksa.svg).
+// One level up from this file: works from src/ (dev) and dist/ (built).
+const PUBLIC_DIR = path.join(import.meta.dirname, '..', 'public');
+
 // What the app needs from outside. index.ts passes the real Prisma store;
 // tests pass a fake.
 export interface AppDeps {
@@ -45,6 +51,9 @@ export function buildApp({ store }: AppDeps, opts: FastifyServerOptions = {}) {
     transform: jsonSchemaTransform,
   });
   app.register(swaggerUi, { routePrefix: '/docs' });
+
+  // Pictures change rarely, so browsers may keep them for a day.
+  app.register(fastifyStatic, { root: PUBLIC_DIR, prefix: '/images/', maxAge: '1d' });
 
   // Registered after swagger, so swagger sees every route below.
   app.register(routes(store));
