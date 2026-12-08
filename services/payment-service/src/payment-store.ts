@@ -11,6 +11,8 @@ export interface NewPayment {
   provider: string;
   providerPaymentId: string;
   amountCents: number;
+  // The checkout's pay-by time.
+  expiresAt: Date;
 }
 
 // Everything the routes need from the database. Routes depend on this
@@ -37,16 +39,20 @@ const paymentFields = {
   currency: true,
   status: true,
   failureReason: true,
+  expiresAt: true,
   createdAt: true,
   updatedAt: true,
 } as const;
 
 // Prisma gives Date objects and a plain string currency; the API sends ISO
 // 8601 strings, and only SGD exists.
-function toApi<T extends { currency: string; createdAt: Date; updatedAt: Date }>(row: T) {
+function toApi<T extends { currency: string; expiresAt: Date; createdAt: Date; updatedAt: Date }>(
+  row: T,
+) {
   return {
     ...row,
     currency: row.currency as 'SGD',
+    expiresAt: row.expiresAt.toISOString(),
     createdAt: row.createdAt.toISOString(),
     updatedAt: row.updatedAt.toISOString(),
   };

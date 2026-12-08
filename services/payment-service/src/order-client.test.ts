@@ -9,6 +9,8 @@ const checkout = {
   id: CHECKOUT,
   totalCents: 2050,
   createdAt: '2026-12-08T04:30:00.000Z',
+  expiresAt: '2026-12-08T04:45:00.000Z',
+  expiredAt: null,
   orders: [{ id: 'o1', status: 'PENDING_PAYMENT', orderNumber: 'A001' }],
 };
 
@@ -31,6 +33,7 @@ describe('order-service client', () => {
     expect(await client.getCheckout(CHECKOUT)).toEqual({
       id: CHECKOUT,
       totalCents: 2050,
+      expiresAt: '2026-12-08T04:45:00.000Z',
       orders: [{ status: 'PENDING_PAYMENT' }],
     });
     expect(fetch.mock.calls[0]![0]).toBe(`http://orders.test/checkouts/${CHECKOUT}`);

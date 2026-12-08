@@ -8,6 +8,7 @@ import { createTestDb, emptyTables, hasTestDb } from './test-db.js';
 // payment per checkout" index.
 
 const CHECKOUT = '22222222-2222-4222-8222-222222222222';
+const DEADLINE = new Date('2026-12-08T04:45:00.000Z');
 
 function newPayment(overrides: Partial<NewPayment> = {}): NewPayment {
   return {
@@ -15,6 +16,7 @@ function newPayment(overrides: Partial<NewPayment> = {}): NewPayment {
     provider: 'mock',
     providerPaymentId: `mock_${crypto.randomUUID()}`,
     amountCents: 2050,
+    expiresAt: DEADLINE,
     ...overrides,
   };
 }
@@ -43,6 +45,7 @@ describe.skipIf(!hasTestDb)('Prisma payment store (Postgres)', () => {
       currency: 'SGD',
       status: 'PENDING',
       failureReason: null,
+      expiresAt: '2026-12-08T04:45:00.000Z',
       createdAt: expect.stringMatching(/Z$/),
       updatedAt: expect.stringMatching(/Z$/),
     });

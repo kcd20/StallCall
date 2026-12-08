@@ -13,6 +13,7 @@ import type { PaymentProvider } from './providers/index.js';
 import {
   CreatePaymentBodySchema,
   ErrorSchema,
+  EXPIRED_REASON,
   HealthSchema,
   MOCK_DECLINE_REASON,
   MockResultBodySchema,
@@ -81,7 +82,8 @@ function routes({ store, orders, provider, outbox }: AppDeps): FastifyPluginAsyn
           summary: 'Start paying for a checkout',
           description:
             'Creates a payment for the checkout’s total, as order-service reports it. If the ' +
-            'checkout already has a pending payment, returns that one (200) instead of a second.',
+            'checkout already has a pending payment, returns that one (200) instead of a second. ' +
+            'Refused (409) once the checkout’s pay-by time has passed.',
           body: CreatePaymentBodySchema,
           response: {
             200: PaymentSchema,
@@ -102,6 +104,11 @@ function routes({ store, orders, provider, outbox }: AppDeps): FastifyPluginAsyn
         if (active?.status === 'SUCCEEDED') {
           return reply.code(409).send(conflict('This checkout is already paid'));
         }
+        // Too late to pay: order-service is about to cancel (or has cancelled)
+        // the orders. The customer has to order again.
+        if (Date.now() >= Date.parse(checkout.expiresAt)) {
+          return reply.code(409).send(conflict(EXPIRED_MESSAGE));
+        }
         // A double tap or a second tab: carry on with the same payment.
         if (active) return reply.code(200).send(active);
 
@@ -120,6 +127,7 @@ function routes({ store, orders, provider, outbox }: AppDeps): FastifyPluginAsyn
           provider: provider.name,
           providerPaymentId: started.paymentId,
           amountCents: checkout.totalCents,
+          expiresAt: new Date(checkout.expiresAt),
         });
         if (created) return reply.code(201).send(created);
 
@@ -158,31 +166,40 @@ function routes({ store, orders, provider, outbox }: AppDeps): FastifyPluginAsyn
           schema: {
             tags: ['payments'],
             summary: 'Mock provider only: finish a pending payment as paid or declined',
+            description:
+              'After the payment’s expiresAt it fails with "Checkout expired", whatever the outcome.',
             params: PaymentParamsSchema,
             body: MockResultBodySchema,
             response: { 200: PaymentSchema, 400: ErrorSchema, 404: ErrorSchema, 409: ErrorSchema },
           },
         },
         async (request, reply) => {
-          const { id } = request.params;
-          const result =
-            request.body.outcome === 'pay'
+          const payment = await store.get(request.params.id);
+          if (!payment) return reply.code(404).send(notFound('Payment not found'));
+
+          // Past the deadline it fails whatever the customer chose, so nobody
+          // is charged for orders that are about to be cancelled.
+          const expired = Date.now() >= Date.parse(payment.expiresAt);
+          const result = expired
+            ? ({ status: 'FAILED', reason: EXPIRED_REASON } as const)
+            : request.body.outcome === 'pay'
               ? ({ status: 'SUCCEEDED' } as const)
               : ({ status: 'FAILED', reason: MOCK_DECLINE_REASON } as const);
 
-          const finished = await store.complete(id, result);
+          // Only finishes a payment that is still pending (checked again
+          // inside, in case another request finished it a moment ago).
+          const finished = await store.complete(payment.id, result);
           if (finished) {
             outbox.nudge();
             return finished;
           }
 
-          const payment = await store.get(id);
-          if (!payment) return reply.code(404).send(notFound('Payment not found'));
+          const now = (await store.get(payment.id)) ?? payment;
           return reply
             .code(409)
             .send(
               conflict(
-                `This payment has already ${payment.status === 'SUCCEEDED' ? 'succeeded' : 'failed'}`,
+                `This payment has already ${now.status === 'SUCCEEDED' ? 'succeeded' : 'failed'}`,
               ),
             );
         },
@@ -190,6 +207,8 @@ function routes({ store, orders, provider, outbox }: AppDeps): FastifyPluginAsyn
     }
   };
 }
+
+const EXPIRED_MESSAGE = 'This checkout has expired; place the order again';
 
 function notFound(message: string) {
   return { statusCode: 404, error: 'Not Found', message };

@@ -15,6 +15,9 @@ export const PaymentSchema = z.object({
   currency: z.literal('SGD'),
   status: PaymentStatusSchema,
   failureReason: z.string().nullable().describe('Why it failed, e.g. "Card declined"'),
+  expiresAt: z.iso
+    .datetime()
+    .describe("Finish by this time (the checkout's pay-by time), or it fails"),
   createdAt: z.iso.datetime(),
   updatedAt: z.iso.datetime(),
 });
@@ -37,10 +40,15 @@ export const MockResultBodySchema = z.object({
 // The reason a declined mock payment gives, shown to the customer.
 export const MOCK_DECLINE_REASON = 'Card declined';
 
+// The reason a payment finished after its checkout's deadline fails with.
+export const EXPIRED_REASON = 'Checkout expired';
+
 // What payment-service needs from order-service's GET /checkouts/:id.
 export const OrderServiceCheckoutSchema = z.object({
   id: z.uuid(),
   totalCents: z.int().positive(),
+  // Pay by this time; order-service cancels the orders soon after.
+  expiresAt: z.iso.datetime(),
   orders: z.array(z.object({ status: z.enum(ORDER_STATUSES) })).min(1),
 });
 

@@ -1,5 +1,5 @@
 import type { OrderStatus } from '@stallcall/shared';
-import { describe, expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { buildApp } from './app.js';
 import { paymentEvent, type PaymentEvent } from './events.js';
 import { OrderServiceError, type OrderClient } from './order-client.js';
@@ -24,11 +24,12 @@ function fakeStore() {
     outbox,
     findActive: async (checkoutId) =>
       payments.find((p) => p.checkoutId === checkoutId && isActive(p)) ?? null,
-    create: async ({ providerPaymentId: _, ...payment }: NewPayment) => {
+    create: async ({ providerPaymentId: _, expiresAt, ...payment }: NewPayment) => {
       if (payments.some((p) => p.checkoutId === payment.checkoutId && isActive(p))) return null;
       const now = new Date().toISOString();
       const created: Payment = {
         ...payment,
+        expiresAt: expiresAt.toISOString(),
         id: crypto.randomUUID(),
         currency: 'SGD',
         status: 'PENDING',
@@ -56,11 +57,16 @@ function fakeStore() {
   return store;
 }
 
-// order-service's answer for CHECKOUT: S$20.50 over two stalls, unpaid.
-function fakeOrders(statuses: OrderStatus[] = ['PENDING_PAYMENT', 'PENDING_PAYMENT']): OrderClient {
+// order-service's answer for CHECKOUT: S$20.50 over two stalls, unpaid, to be
+// paid within the next 15 minutes (unless `expiresAt` says otherwise).
+function fakeOrders(
+  statuses: OrderStatus[] = ['PENDING_PAYMENT', 'PENDING_PAYMENT'],
+  expiresAt = new Date(Date.now() + 15 * 60_000).toISOString(),
+): OrderClient {
   const checkout: OrderServiceCheckout = {
     id: CHECKOUT,
     totalCents: 2050,
+    expiresAt,
     orders: statuses.map((status) => ({ status })),
   };
   return { getCheckout: async (id) => (id === CHECKOUT ? checkout : null) };
@@ -79,6 +85,17 @@ function setup(deps: { store?: PaymentStore; orders?: OrderClient } = {}) {
     app.inject({ method: 'POST', url: '/payments', payload });
   return { app, store, outbox, pay };
 }
+
+// Moves the clock `minutes` ahead, e.g. past a checkout's deadline. Only Date
+// is faked, so Fastify's own timers carry on as normal.
+function minutesLater(minutes: number) {
+  vi.useFakeTimers({ toFake: ['Date'] });
+  vi.setSystemTime(Date.now() + minutes * 60_000);
+}
+
+afterEach(() => {
+  vi.useRealTimers();
+});
 
 describe('GET /health', () => {
   it('returns ok with the service name', async () => {
@@ -106,6 +123,48 @@ describe('POST /payments', () => {
       status: 'PENDING',
       failureReason: null,
     });
+    await app.close();
+  });
+
+  it("saves the checkout's pay-by time on the payment", async () => {
+    const expiresAt = new Date(Date.now() + 10 * 60_000).toISOString();
+    const { app, pay } = setup({ orders: fakeOrders(undefined, expiresAt) });
+
+    expect((await pay()).json().expiresAt).toBe(expiresAt);
+    await app.close();
+  });
+
+  it('refuses to start paying once the checkout has expired', async () => {
+    const { app, pay } = setup({
+      orders: fakeOrders(undefined, new Date(Date.now() - 1000).toISOString()),
+    });
+
+    const res = await pay();
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toBe('This checkout has expired; place the order again');
+    await app.close();
+  });
+
+  it('does not hand back a pending payment once the deadline has passed', async () => {
+    const { app, pay } = setup();
+    await pay();
+    minutesLater(16);
+
+    const res = await pay();
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toMatch(/expired/);
+    await app.close();
+  });
+
+  it('still says "already paid" for a paid checkout after its deadline', async () => {
+    const { app, store, pay } = setup();
+    const payment = (await pay()).json() as Payment;
+    (store as ReturnType<typeof fakeStore>).setStatus(payment.id, 'SUCCEEDED');
+    minutesLater(16);
+
+    expect((await pay()).json().message).toBe('This checkout is already paid');
     await app.close();
   });
 
@@ -142,6 +201,7 @@ describe('POST /payments', () => {
       provider: 'mock',
       providerPaymentId: 'mock_winner',
       amountCents: 2050,
+      expiresAt: new Date(Date.now() + 15 * 60_000),
     });
     const { app, pay } = setup({ store: racing });
 
@@ -280,6 +340,34 @@ describe('POST /payments/:id/mock-result', () => {
     expect(store.outbox).toEqual([
       expect.objectContaining({ type: 'PaymentFailed', reason: 'Card declined' }),
     ]);
+    await app.close();
+  });
+
+  it('fails a payment finished after the deadline, whatever the customer chose', async () => {
+    const { app, store, outbox, payment, finish } = await started();
+    minutesLater(16);
+
+    const res = await finish('pay');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({
+      id: payment.id,
+      status: 'FAILED',
+      failureReason: 'Checkout expired',
+    });
+    // Announced like any failed payment: the orders stay unpaid.
+    expect(store.outbox).toEqual([
+      expect.objectContaining({ type: 'PaymentFailed', reason: 'Checkout expired' }),
+    ]);
+    expect(outbox.nudge).toHaveBeenCalledOnce();
+    await app.close();
+  });
+
+  it('still succeeds a moment before the deadline', async () => {
+    const { app, finish } = await started();
+    minutesLater(14.9);
+
+    expect((await finish('pay')).json().status).toBe('SUCCEEDED');
     await app.close();
   });
 

@@ -38,6 +38,10 @@ model Payment {
   status            PaymentStatus @default(PENDING)
   // Why it failed, shown to the customer, e.g. "Card declined".
   failureReason     String?       @map("failure_reason")
+  // The checkout's pay-by time, copied from order-service when the payment
+  // starts. A payment finished after it fails ("Checkout expired"), since
+  // order-service cancels the orders soon after.
+  expiresAt         DateTime      @map("expires_at") @db.Timestamptz(3)
   createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
 
