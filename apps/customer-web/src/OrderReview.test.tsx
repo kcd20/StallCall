@@ -7,6 +7,7 @@ import {
   LAKSA_STALL_ID,
   makeCart,
   makeCheckout,
+  makePayment,
   makeStall,
   STALL_ID,
 } from './fixtures.ts';
@@ -15,6 +16,7 @@ import { jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
 const STALLS_URL = '/api/menu/stalls';
 const PLACE_CHECKOUT = 'POST /api/order/checkouts';
 const CHECKOUT_URL = `/api/order/checkouts/${CHECKOUT_ID}`;
+const START_PAYMENT = 'POST /api/payment/payments';
 
 // The two stalls in makeCart(): chicken rice (S$14.00) and laksa (S$6.50).
 function stallSummaries({ laksaOpen = true } = {}): Stall[] {
@@ -32,7 +34,7 @@ function stallSummaries({ laksaOpen = true } = {}): Stall[] {
 const serveStalls = () => jsonResponse({ stalls: stallSummaries() });
 
 function placeOrderButton() {
-  return screen.getByRole('button', { name: /^(Place order|Placing order)/ });
+  return screen.getByRole('button', { name: /^(Continue to payment|Placing order)/ });
 }
 
 function stallGroup(name: string) {
@@ -121,7 +123,7 @@ describe('OrderReview', () => {
     expect(fetch.mock.calls.some(([, init]) => init?.method === 'POST')).toBe(false);
   });
 
-  it('places one checkout with an order per stall, then opens its tracker', async () => {
+  it('places one checkout with an order per stall, then opens the Pay screen', async () => {
     let sentBody: unknown;
     mockFetch({
       [STALLS_URL]: serveStalls,
@@ -130,13 +132,14 @@ describe('OrderReview', () => {
         return jsonResponse(makeCheckout(['PENDING_PAYMENT', 'PENDING_PAYMENT']), 201);
       },
       [CHECKOUT_URL]: () => jsonResponse(makeCheckout(['PENDING_PAYMENT', 'PENDING_PAYMENT'])),
+      [START_PAYMENT]: () => jsonResponse(makePayment(), 201),
     });
     renderApp('/order', { cart: makeCart() });
 
     const user = await enterName('  Mei Ling ');
     await user.click(placeOrderButton());
 
-    expect(await screen.findByRole('heading', { name: 'Your orders' })).toBeInTheDocument();
+    expect(await screen.findByRole('heading', { name: 'Pay' })).toBeInTheDocument();
     // Prices go as cents; totals are left for the server to work out.
     expect(sentBody).toEqual({
       customerName: 'Mei Ling',
@@ -173,13 +176,15 @@ describe('OrderReview', () => {
       [STALLS_URL]: serveStalls,
       [PLACE_CHECKOUT]: () => jsonResponse(makeCheckout(), 201),
       [CHECKOUT_URL]: () => jsonResponse(makeCheckout()),
+      [START_PAYMENT]: () => jsonResponse(makePayment(), 201),
     });
     renderApp('/order', { cart: makeCart() });
 
     const user = await enterName('Mei Ling');
     await user.click(placeOrderButton());
-    await screen.findByRole('heading', { name: 'Your orders' });
-    await user.click(screen.getByRole('link', { name: 'Close' }));
+    await screen.findByRole('heading', { name: 'Pay' });
+    await user.click(screen.getByRole('link', { name: 'Your orders' }));
+    await user.click(await screen.findByRole('link', { name: 'Close' }));
 
     // Back on the stall list, with no order bar.
     await screen.findByRole('heading', { name: 'Maxwell Food Centre' });

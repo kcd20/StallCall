@@ -83,6 +83,25 @@
   color: var(--color-ink-muted);
 }
 
+/* While the order is unpaid: pay for its whole checkout. */
+.payLink {
+  margin-top: 14px;
+  height: 52px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border-radius: 26px;
+  background: var(--color-ink);
+  color: var(--color-bg);
+  font: 700 16px var(--font-body);
+  text-decoration: none;
+}
+
+.payLink:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
 /* Received → Preparing → Ready */
 .steps {
   list-style: none;

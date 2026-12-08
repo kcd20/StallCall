@@ -1,11 +1,12 @@
 // Sample data for tests, shaped like real API responses.
-import type { Checkout, Dish, Order, StallDetail } from './api.ts';
+import type { Checkout, Dish, Order, Payment, StallDetail } from './api.ts';
 import type { Cart } from './cart/cart.ts';
 
 export const STALL_ID = '6f1c2a4e-0000-4000-8000-000000000001';
 export const ORDER_ID = '6f1c2a4e-0000-4000-8000-0000000000f1';
 export const LAKSA_STALL_ID = '6f1c2a4e-0000-4000-8000-000000000002';
 export const CHECKOUT_ID = '6f1c2a4e-0000-4000-8000-0000000000c1';
+export const PAYMENT_ID = '6f1c2a4e-0000-4000-8000-0000000000a1';
 
 export function makeDish(overrides: Partial<Dish> = {}): Dish {
   return {
@@ -127,5 +128,21 @@ export function makeCheckout(
     totalCents: 2050,
     createdAt: '2026-12-07T04:12:00.000Z',
     orders: [rice, laksa],
+  };
+}
+
+// A payment for makeCheckout()'s S$20.50.
+export function makePayment(overrides: Partial<Payment> = {}): Payment {
+  return {
+    id: PAYMENT_ID,
+    checkoutId: CHECKOUT_ID,
+    provider: 'mock',
+    amountCents: 2050,
+    currency: 'SGD',
+    status: 'PENDING',
+    failureReason: null,
+    createdAt: '2026-12-07T04:12:01.000Z',
+    updatedAt: '2026-12-07T04:12:01.000Z',
+    ...overrides,
   };
 }

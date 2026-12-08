@@ -1,6 +1,6 @@
 import { act, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { makeOrder, makeStall, ORDER_ID, STALL_ID } from './fixtures.ts';
+import { CHECKOUT_ID, makeOrder, makeStall, ORDER_ID, STALL_ID } from './fixtures.ts';
 import { LIVE_POLL_INTERVAL_MS, POLL_INTERVAL_MS } from './order-progress.ts';
 import { FakeEventSource, jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
 
@@ -42,6 +42,26 @@ describe('OrderTracker', () => {
     expect(items).toHaveTextContent('For Mei Ling');
     expect(items).toHaveTextContent('2× Steamed Chicken Rice');
     expect(items).toHaveTextContent('S$14.00');
+  });
+
+  it("links an unpaid order to its checkout's Pay screen", async () => {
+    mockFetch({
+      [ORDER_URL]: () =>
+        jsonResponse(makeOrder({ status: 'PENDING_PAYMENT', checkoutId: CHECKOUT_ID })),
+      [STALL_URL]: () => jsonResponse(makeStall()),
+    });
+
+    renderApp(`/orders/${ORDER_ID}`);
+
+    expect(
+      await within(await screen.findByRole('region', { name: 'Order status' })).findByText(
+        'Not paid yet',
+      ),
+    ).toBeInTheDocument();
+    expect(screen.getByRole('link', { name: 'Pay now' })).toHaveAttribute(
+      'href',
+      `/checkouts/${CHECKOUT_ID}/pay`,
+    );
   });
 
   it('marks how far along the order is', async () => {

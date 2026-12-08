@@ -2,9 +2,11 @@ import type { OrderStatus } from '@stallcall/shared';
 
 // Calls to the backend services. In development these go through the Vite
 // proxy (see vite.config.ts); a deployed build can point at the real services
-// with VITE_MENU_API_URL, VITE_ORDER_API_URL and VITE_LIVE_API_URL.
+// with VITE_MENU_API_URL, VITE_ORDER_API_URL, VITE_PAYMENT_API_URL and
+// VITE_LIVE_API_URL.
 const MENU_API: string = import.meta.env.VITE_MENU_API_URL ?? '/api/menu';
 const ORDER_API: string = import.meta.env.VITE_ORDER_API_URL ?? '/api/order';
+const PAYMENT_API: string = import.meta.env.VITE_PAYMENT_API_URL ?? '/api/payment';
 const LIVE_API: string = import.meta.env.VITE_LIVE_API_URL ?? '/api/live';
 
 // notification-service's streams of changes to a checkout's or an order's status.
@@ -71,6 +73,20 @@ export interface Checkout {
   orders: Order[]; // one per stall
 }
 
+// One attempt to pay for a checkout (payment-service). A declined one is
+// FAILED; paying again starts a new attempt.
+export interface Payment {
+  id: string;
+  checkoutId: string;
+  provider: string; // "mock" for now
+  amountCents: number; // the checkout's total, from order-service
+  currency: 'SGD';
+  status: 'PENDING' | 'SUCCEEDED' | 'FAILED';
+  failureReason: string | null; // e.g. "Card declined"
+  createdAt: string;
+  updatedAt: string;
+}
+
 // What POST /checkouts takes: one entry per stall. No totals: the server
 // works those out.
 export interface NewCheckout {
@@ -83,13 +99,17 @@ export interface NewCheckout {
 
 // A request that reached the server but got an error status back, so
 // screens can tell "not found" (404) apart from "something broke".
+// `serverMessage` is the service's own explanation, when it sent one, e.g.
+// "This checkout is already paid".
 export class ApiError extends Error {
   readonly status: number;
+  readonly serverMessage: string | null;
 
-  constructor(method: string, url: string, status: number) {
+  constructor(method: string, url: string, status: number, serverMessage: string | null = null) {
     super(`${method} ${url} failed with ${status}`);
     this.name = 'ApiError';
     this.status = status;
+    this.serverMessage = serverMessage;
   }
 }
 
@@ -97,8 +117,30 @@ async function requestJson<T>(url: string, init?: RequestInit): Promise<T> {
   const res = await fetch(url, init);
   // fetch only throws when the network fails; a 404 or 500 still "succeeds",
   // so check the status ourselves.
-  if (!res.ok) throw new ApiError(init?.method ?? 'GET', url, res.status);
+  if (!res.ok) {
+    const method = init?.method ?? 'GET';
+    throw new ApiError(method, url, res.status, await errorMessage(res));
+  }
   return (await res.json()) as T;
+}
+
+// Our services answer errors with { statusCode, error, message }.
+async function errorMessage(res: Response): Promise<string | null> {
+  try {
+    const body: unknown = await res.json();
+    const message = (body as { message?: unknown } | null)?.message;
+    return typeof message === 'string' ? message : null;
+  } catch {
+    return null; // not JSON, e.g. a proxy's error page
+  }
+}
+
+function postJson<T>(url: string, body: unknown): Promise<T> {
+  return requestJson<T>(url, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
 }
 
 export async function fetchStalls(): Promise<Stall[]> {
@@ -125,13 +167,22 @@ export function fetchOrder(id: string): Promise<Order> {
 }
 
 export function placeCheckout(checkout: NewCheckout): Promise<Checkout> {
-  return requestJson<Checkout>(`${ORDER_API}/checkouts`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(checkout),
-  });
+  return postJson<Checkout>(`${ORDER_API}/checkouts`, checkout);
 }
 
 export function fetchCheckout(id: string): Promise<Checkout> {
   return requestJson<Checkout>(`${ORDER_API}/checkouts/${encodeURIComponent(id)}`);
+}
+
+// Starts paying for a checkout, or carries on with its pending payment if it
+// already has one (safe to call again). payment-service works out the amount.
+export function startPayment(checkoutId: string): Promise<Payment> {
+  return postJson<Payment>(`${PAYMENT_API}/payments`, { checkoutId });
+}
+
+// The mock provider's stand-in for a card form: pay or decline. No real money moves.
+export function finishMockPayment(paymentId: string, outcome: 'pay' | 'decline'): Promise<Payment> {
+  return postJson<Payment>(`${PAYMENT_API}/payments/${encodeURIComponent(paymentId)}/mock-result`, {
+    outcome,
+  });
 }

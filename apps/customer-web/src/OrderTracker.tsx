@@ -1,7 +1,7 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { OrderStatus } from '@stallcall/shared';
 import { Button, StatusPill } from '@stallcall/ui';
-import { useParams } from 'react-router';
+import { Link, useParams } from 'react-router';
 import {
   ApiError,
   fetchOrder,
@@ -128,6 +128,11 @@ function Tracker({ order, stall, offline, updatedAt }: TrackerProps) {
         <span className={styles.eyebrow}>{headline.eyebrow}</span>
         <span className={styles.big}>{headline.big}</span>
         <span className={styles.sub}>{headline.sub}</span>
+        {order.status === 'PENDING_PAYMENT' && order.checkoutId && (
+          <Link to={`/checkouts/${order.checkoutId}/pay`} className={styles.payLink}>
+            Pay now
+          </Link>
+        )}
       </section>
 
       {order.status !== 'CANCELLED' && (
@@ -188,9 +193,9 @@ function describe(status: OrderStatus, stall: StallDetail | undefined) {
   switch (status) {
     case 'PENDING_PAYMENT':
       return {
-        eyebrow: 'Order sent',
-        big: 'Waiting',
-        sub: 'The stall will confirm your order shortly.',
+        eyebrow: 'Your order is',
+        big: 'Not paid yet',
+        sub: 'The stall gets your order once you pay.',
       };
     case 'RECEIVED':
       return { eyebrow: 'Usually ready in about', big: eta, sub: 'The stall has your order.' };

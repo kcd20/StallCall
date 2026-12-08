@@ -1,6 +1,6 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, StatusPill } from '@stallcall/ui';
-import { Link, useParams } from 'react-router';
+import { Link, useLocation, useParams } from 'react-router';
 import {
   ApiError,
   checkoutStreamUrl,
@@ -24,6 +24,8 @@ import styles from './CheckoutTracker.module.css';
 export function CheckoutTracker() {
   const { checkoutId = '' } = useParams();
   const queryKey = ['checkout', checkoutId];
+  // Set by the Pay screen: the payment went through just now.
+  const justPaid = (useLocation().state as { justPaid?: boolean } | null)?.justPaid === true;
 
   // Listen for changes until every order is final. The latest checkout comes
   // from the query cache, since the query below needs `streaming` to pick its pace.
@@ -82,6 +84,7 @@ export function CheckoutTracker() {
 
   const { orders, totalCents } = checkout.data;
   const readyCount = orders.filter((order) => order.status === 'READY').length;
+  const unpaid = orders.some((order) => order.status === 'PENDING_PAYMENT');
   const findStall = (id: string) => stalls.data?.find((stall) => stall.id === id);
 
   return (
@@ -101,11 +104,28 @@ export function CheckoutTracker() {
         </div>
       </header>
 
-      <p className={styles.summary} aria-live="polite">
-        {readyCount > 0
-          ? `${readyCount} of ${orders.length} ready to collect`
-          : 'Collect each order at its stall when it’s ready.'}
-      </p>
+      {unpaid && justPaid && (
+        <p className={styles.summary} role="status">
+          Payment received. Sending your orders to the stalls…
+        </p>
+      )}
+      {unpaid && !justPaid && (
+        <section className={styles.unpaid} aria-label="Payment">
+          <p>
+            <b>Not paid yet.</b> Your orders go to the stalls once you pay.
+          </p>
+          <Link to={`/checkouts/${checkoutId}/pay`} className={styles.payLink}>
+            <span>Pay</span> <span className={styles.payAmount}>{formatPrice(totalCents)}</span>
+          </Link>
+        </section>
+      )}
+      {!unpaid && (
+        <p className={styles.summary} aria-live="polite">
+          {readyCount > 0
+            ? `${readyCount} of ${orders.length} ready to collect`
+            : 'Collect each order at its stall when it’s ready.'}
+        </p>
+      )}
 
       <ul className={styles.orders}>
         {orders.map((order) => (

@@ -43,8 +43,8 @@ function ReviewForm({ cart }: { cart: Cart }) {
     mutationFn: (newCheckout: NewCheckout) => placeCheckout(newCheckout),
     onSuccess: (placed) => {
       dispatch({ type: 'clear' });
-      // replace: Back from the tracker skips this now-empty screen.
-      navigate(`/checkouts/${placed.id}`, { replace: true });
+      // replace: Back from the Pay screen skips this now-empty screen.
+      navigate(`/checkouts/${placed.id}/pay`, { replace: true });
     },
   });
 
@@ -125,13 +125,12 @@ function ReviewForm({ cart }: { cart: Cart }) {
         </p>
       )}
 
-      {/* TODO(payment): this becomes "Continue to payment" once payment-service is wired in. */}
       <button
         type="submit"
         className={styles.placeOrder}
         disabled={checkout.isPending || closedStalls.length > 0}
       >
-        <span>{checkout.isPending ? 'Placing order…' : 'Place order'}</span>
+        <span>{checkout.isPending ? 'Placing order…' : 'Continue to payment'}</span>
         <span className={styles.placeOrderTotal}>{total}</span>
       </button>
       {slowestMinutes > 0 && closedStalls.length === 0 && (

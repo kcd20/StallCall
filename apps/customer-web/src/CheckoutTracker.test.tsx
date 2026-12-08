@@ -45,6 +45,32 @@ describe('CheckoutTracker', () => {
     expect(laksa).toHaveTextContent('S$6.50');
   });
 
+  it('asks for payment while the checkout is unpaid', async () => {
+    mockFetch({
+      [CHECKOUT_URL]: () => jsonResponse(makeCheckout(['PENDING_PAYMENT', 'PENDING_PAYMENT'])),
+      [STALLS_URL]: serveStalls,
+    });
+
+    renderApp(`/checkouts/${CHECKOUT_ID}`);
+
+    const payment = await screen.findByRole('region', { name: 'Payment' });
+    expect(payment).toHaveTextContent('Not paid yet. Your orders go to the stalls once you pay.');
+    expect(within(payment).getByRole('link', { name: 'Pay S$20.50' })).toHaveAttribute(
+      'href',
+      `/checkouts/${CHECKOUT_ID}/pay`,
+    );
+    expect(screen.queryByText(/Collect each order/)).not.toBeInTheDocument();
+  });
+
+  it('stops asking for payment once the orders are paid', async () => {
+    mockFetch({ [CHECKOUT_URL]: () => jsonResponse(makeCheckout()), [STALLS_URL]: serveStalls });
+
+    renderApp(`/checkouts/${CHECKOUT_ID}`);
+
+    expect(await screen.findByText(/Collect each order/)).toBeInTheDocument();
+    expect(screen.queryByRole('region', { name: 'Payment' })).not.toBeInTheDocument();
+  });
+
   it("links to each order's own tracker", async () => {
     mockFetch({ [CHECKOUT_URL]: () => jsonResponse(makeCheckout()), [STALLS_URL]: serveStalls });
 
