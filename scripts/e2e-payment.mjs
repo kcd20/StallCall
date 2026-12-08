@@ -3,6 +3,10 @@
 // RabbitMQ between them. CI's e2e job starts them and runs this; it plays the
 // customer and fails loudly if any step goes wrong.
 //
+// It also checks that a checkout nobody pays for expires. That waits for the
+// real deadline, so it only runs when the services give customers a minute
+// or less to pay (CI sets CHECKOUT_PAY_MINUTES=0.25); otherwise it's skipped.
+//
 //   node scripts/e2e-payment.mjs
 //
 // Each service's address can be changed with ORDER_SERVICE_URL,
@@ -154,6 +158,17 @@ async function main() {
   await waitForHealth('payment-service', PAYMENT);
   await waitForHealth('notification-service', LIVE);
 
+  // Placed first, so its deadline runs out while the main flow is checked.
+  console.log('Another customer places orders, starts paying, and walks away');
+  const abandoned = await placeCheckout();
+  const abandonedPayment = await expectStatus(201, 'POST', `${PAYMENT}/payments`, {
+    checkoutId: abandoned.id,
+  });
+  const abandonedStream = await watchCheckout(abandoned.id);
+  const secondsToPay = Math.round((Date.parse(abandoned.expiresAt) - Date.now()) / 1000);
+  check(secondsToPay > 0, `A new checkout should have time to pay, not ${secondsToPay}s`);
+  pass(`checkout ${abandoned.id} must be paid within ${secondsToPay}s`);
+
   console.log('A customer places orders at two stalls');
   const checkout = await placeCheckout();
   check(checkout.totalCents === 1550, `Expected a total of 1550 cents, got ${checkout.totalCents}`);
@@ -219,6 +234,54 @@ async function main() {
     status: 'RECEIVED',
   });
   pass("an unpaid order can't be accepted by hand");
+
+  if (secondsToPay > 60) {
+    await abandonedStream.stop();
+    console.log(
+      `\nSkipped the expiry check: customers have ${secondsToPay}s to pay. ` +
+        'Run the services with CHECKOUT_PAY_MINUTES=0.25 and CHECKOUT_EXPIRY_GRACE_MINUTES=0.05 to include it.',
+    );
+  } else {
+    console.log('The abandoned checkout expires');
+    const late = Date.parse(abandoned.expiresAt) + 500 - Date.now();
+    if (late > 0) await sleep(late);
+    const refused = await expectStatus(409, 'POST', `${PAYMENT}/payments`, {
+      checkoutId: abandoned.id,
+    });
+    pass(`no new payment after the deadline ("${refused.message}")`);
+    const tooLate = await expectStatus(
+      200,
+      'POST',
+      `${PAYMENT}/payments/${abandonedPayment.id}/mock-result`,
+      { outcome: 'pay' },
+    );
+    check(
+      tooLate.status === 'FAILED' && tooLate.failureReason === 'Checkout expired',
+      `Paying after the deadline should fail with "Checkout expired", got ${tooLate.status} ${tooLate.failureReason}`,
+    );
+    pass('paying after the deadline fails, and nothing is charged');
+    const started = Date.now();
+    await eventually(
+      'the abandoned orders to be cancelled',
+      async () => {
+        const after = await expectStatus(200, 'GET', `${ORDER}/checkouts/${abandoned.id}`);
+        return (
+          after.expiredAt !== null && after.orders.every((order) => order.status === 'CANCELLED')
+        );
+      },
+      60_000,
+    );
+    pass(`order-service cancelled the orders ${Date.now() - started} ms later`);
+    await eventually('the live stream to report the cancellations', async () =>
+      abandoned.orders.every((order) =>
+        abandonedStream.changes.some(
+          (change) => change.orderId === order.id && change.status === 'CANCELLED',
+        ),
+      ),
+    );
+    await abandonedStream.stop();
+    pass("the customer's tracker heard about it live");
+  }
 
   console.log('\nThe payment flow works end to end.');
 }

@@ -86,7 +86,8 @@ jobs:
           retention-days: 14
 
   # Runs the real services together and checks the payment flow end to end:
-  # place a checkout, decline, pay, and see the orders reach the stalls.
+  # place a checkout, decline, pay, and see the orders reach the stalls; and
+  # see an unpaid checkout expire.
   e2e:
     runs-on: ubuntu-latest
     # Its own Postgres and RabbitMQ, separate from the build-test job's.
@@ -121,6 +122,10 @@ jobs:
       RABBITMQ_URL: amqp://stallcall:stallcall@localhost:5672
       ORDER_SERVICE_URL: http://localhost:4002
       PAYMENT_PROVIDER: mock
+      # 15 seconds to pay and a 3-second grace period, so the script can watch
+      # an unpaid checkout expire without waiting 20 minutes.
+      CHECKOUT_PAY_MINUTES: '0.25'
+      CHECKOUT_EXPIRY_GRACE_MINUTES: '0.05'
     steps:
       - uses: actions/checkout@v7
 
