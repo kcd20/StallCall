@@ -5,9 +5,20 @@ import { Button, WaitBadge } from '@stallcall/ui';
 import { fetchStalls, type Stall } from './api.ts';
 import { CartBar } from './CartBar.tsx';
 import { Message } from './Message.tsx';
+import { RecentOrders } from './RecentOrders.tsx';
 import styles from './StallList.module.css';
 
+// The home screen: the customer's own orders in progress, then the stalls.
 export function StallList() {
+  return (
+    <>
+      <RecentOrders />
+      <Stalls />
+    </>
+  );
+}
+
+function Stalls() {
   const stalls = useQuery({ queryKey: ['stalls'], queryFn: fetchStalls });
 
   if (stalls.isPending) return <LoadingCards />;

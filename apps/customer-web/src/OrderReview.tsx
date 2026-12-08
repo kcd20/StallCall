@@ -5,6 +5,7 @@ import { ApiError, fetchStalls, placeCheckout, type NewCheckout, type Stall } fr
 import { BackLink } from './BackLink.tsx';
 import { byStall, MAX_QUANTITY, totalCents, type Cart, type CartItem } from './cart/cart.ts';
 import { useCart } from './cart/useCart.ts';
+import { rememberCheckout } from './recent-checkouts.ts';
 import { formatPrice } from './money.ts';
 import styles from './OrderReview.module.css';
 
@@ -42,6 +43,8 @@ function ReviewForm({ cart }: { cart: Cart }) {
   const checkout = useMutation({
     mutationFn: (newCheckout: NewCheckout) => placeCheckout(newCheckout),
     onSuccess: (placed) => {
+      // So the customer can find these orders again after closing the app.
+      rememberCheckout(placed.id);
       dispatch({ type: 'clear' });
       // replace: Back from the Pay screen skips this now-empty screen.
       navigate(`/checkouts/${placed.id}/pay`, { replace: true });

@@ -13,4 +13,6 @@ beforeEach(() => {
 afterEach(() => {
   cleanup();
   vi.unstubAllGlobals();
+  // Each test starts with nothing remembered on the "device".
+  localStorage.clear();
 });

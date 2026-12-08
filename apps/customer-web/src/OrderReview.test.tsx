@@ -11,6 +11,7 @@ import {
   makeStall,
   STALL_ID,
 } from './fixtures.ts';
+import { recentCheckouts } from './recent-checkouts.ts';
 import { jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
 
 const STALLS_URL = '/api/menu/stalls';
@@ -140,6 +141,8 @@ describe('OrderReview', () => {
     await user.click(placeOrderButton());
 
     expect(await screen.findByRole('heading', { name: 'Pay' })).toBeInTheDocument();
+    // Remembered on the device, so the orders can be found again after closing the app.
+    expect(recentCheckouts().map((checkout) => checkout.id)).toEqual([CHECKOUT_ID]);
     // Prices go as cents; totals are left for the server to work out.
     expect(sentBody).toEqual({
       customerName: 'Mei Ling',
