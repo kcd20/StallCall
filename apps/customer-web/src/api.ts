@@ -9,6 +9,12 @@ const ORDER_API: string = import.meta.env.VITE_ORDER_API_URL ?? '/api/order';
 const PAYMENT_API: string = import.meta.env.VITE_PAYMENT_API_URL ?? '/api/payment';
 const LIVE_API: string = import.meta.env.VITE_LIVE_API_URL ?? '/api/live';
 
+// Every service this app uses, to wake them all at once when it opens (see
+// WakeBanner).
+export const HEALTH_URLS = [MENU_API, ORDER_API, PAYMENT_API, LIVE_API].map(
+  (api) => `${api}/health`,
+);
+
 // notification-service's streams of changes to a checkout's or an order's status.
 export function checkoutStreamUrl(checkoutId: string): string {
   return `${LIVE_API}/streams/checkouts/${encodeURIComponent(checkoutId)}`;

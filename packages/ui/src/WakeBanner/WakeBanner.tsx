@@ -1,0 +1,94 @@
+import { useEffect, useState } from 'react';
+import styles from './WakeBanner.module.css';
+
+export interface WakeBannerProps {
+  /** Every service's health check, e.g. ".../health". Asked all at once. */
+  healthUrls: readonly string[];
+  /** Quick answers mean nothing was asleep: say nothing for this long. */
+  showAfterMs?: number;
+  /** Then tell the customer something is wrong. */
+  giveUpAfterMs?: number;
+  /** Pause between tries while a service can't be reached at all. */
+  retryEveryMs?: number;
+}
+
+type State = 'checking' | 'waking' | 'awake' | 'failed';
+
+// On free hosting the services sleep when nobody is using them and take up to
+// a minute to wake. When an app opens, this wakes them all at once (rather
+// than one after another as each screen needs them), and says what's going on
+// if it takes more than a moment.
+export function WakeBanner({
+  healthUrls,
+  showAfterMs = 1500,
+  giveUpAfterMs = 90_000,
+  retryEveryMs = 3000,
+}: WakeBannerProps) {
+  const [state, setState] = useState<State>('checking');
+  const [attempt, setAttempt] = useState(0);
+  const urls = healthUrls.join('\n');
+
+  useEffect(() => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    const deadline = Date.now() + giveUpAfterMs;
+
+    // Asks one service until it answers OK, or the deadline passes.
+    async function wake(url: string): Promise<boolean> {
+      while (!signal.aborted && Date.now() < deadline) {
+        try {
+          // A sleeping service holds the request until it's up.
+          const res = await fetch(url, { signal, cache: 'no-store' });
+          if (res.ok) return true;
+        } catch {
+          // Not reachable yet (or this check was cancelled).
+        }
+        await new Promise((resolve) => setTimeout(resolve, retryEveryMs));
+      }
+      return false;
+    }
+
+    const slow = setTimeout(() => setState((s) => (s === 'checking' ? 'waking' : s)), showAfterMs);
+    void Promise.all(urls.split('\n').filter(Boolean).map(wake)).then((answers) => {
+      if (signal.aborted) return;
+      clearTimeout(slow);
+      setState(answers.every(Boolean) ? 'awake' : 'failed');
+    });
+    return () => {
+      controller.abort();
+      clearTimeout(slow);
+    };
+  }, [urls, attempt, showAfterMs, giveUpAfterMs, retryEveryMs]);
+
+  if (state === 'checking' || state === 'awake') return null;
+
+  return (
+    <div className={styles.banner} role="status" data-state={state}>
+      {state === 'waking' ? (
+        <>
+          <span className={styles.spinner} aria-hidden="true" />
+          <span>
+            <b>Waking up the kitchen…</b> The servers sleep when nobody’s ordering. This takes up to
+            a minute.
+          </span>
+        </>
+      ) : (
+        <>
+          <span>
+            <b>Can’t reach the kitchen.</b> Check your connection.
+          </span>
+          <button
+            type="button"
+            className={styles.retry}
+            onClick={() => {
+              setState('checking');
+              setAttempt((n) => n + 1);
+            }}
+          >
+            Try again
+          </button>
+        </>
+      )}
+    </div>
+  );
+}

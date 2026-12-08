@@ -7,6 +7,10 @@ const MENU_API: string = import.meta.env.VITE_MENU_API_URL ?? '/api/menu';
 const ORDER_API: string = import.meta.env.VITE_ORDER_API_URL ?? '/api/order';
 const LIVE_API: string = import.meta.env.VITE_LIVE_API_URL ?? '/api/live';
 
+// Every service this app uses, to wake them all at once when it opens (see
+// WakeBanner).
+export const HEALTH_URLS = [MENU_API, ORDER_API, LIVE_API].map((api) => `${api}/health`);
+
 // notification-service's stream of changes to this stall's orders.
 export function stallStreamUrl(stallId: string): string {
   return `${LIVE_API}/streams/stalls/${encodeURIComponent(stallId)}`;
