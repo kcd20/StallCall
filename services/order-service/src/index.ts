@@ -20,6 +20,17 @@ const env = z
       .number()
       .nonnegative()
       .default(DEFAULT_EXPIRY_GRACE_MINUTES),
+    // Comma-separated web addresses of the apps, e.g.
+    // "https://stallcall.pages.dev,https://stallcall-stalls.pages.dev".
+    CORS_ORIGINS: z
+      .string()
+      .default('')
+      .transform((list) =>
+        list
+          .split(',')
+          .map((origin) => origin.trim())
+          .filter(Boolean),
+      ),
   })
   .parse(process.env);
 
@@ -30,7 +41,7 @@ const events = createRabbitPublisher(env.RABBITMQ_URL, (err) =>
 );
 const store = createPrismaOrderStore(db);
 const app = buildApp(
-  { store, events, payWithinMinutes: env.CHECKOUT_PAY_MINUTES },
+  { store, events, payWithinMinutes: env.CHECKOUT_PAY_MINUTES, corsOrigins: env.CORS_ORIGINS },
   { logger: true },
 );
 // Moves a checkout's orders on when its payment succeeds.

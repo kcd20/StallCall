@@ -5,12 +5,14 @@
   "type": "module",
   "scripts": {
     "dev": "tsx watch --env-file-if-exists=../../.env src/index.ts",
-    "build": "tsc -p tsconfig.json",
+    "build": "tsc -p tsconfig.build.json",
     "start": "node dist/index.js",
     "test": "vitest run",
-    "lint": "eslint src"
+    "lint": "eslint src",
+    "typecheck": "tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@fastify/cors": "^11.4.3",
     "@stallcall/shared": "*",
     "fastify": "^5.12.8",
     "rabbitmq-client": "^5.2.0",

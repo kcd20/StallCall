@@ -320,3 +320,53 @@ describe('API docs', () => {
     expect(res.statusCode).toBeLessThan(400);
   });
 });
+
+describe('CORS', () => {
+  const APP = 'https://stallcall.pages.dev';
+  const preflight = (app: { inject: ReturnType<typeof buildApp>['inject'] }, origin: string) =>
+    app.inject({
+      method: 'OPTIONS',
+      url: '/stalls',
+      headers: {
+        origin,
+        'access-control-request-method': 'GET',
+        'access-control-request-headers': 'content-type',
+      },
+    });
+
+  it('lets the configured apps call from a browser', async () => {
+    const app = buildApp({ store: fakeStore([]), corsOrigins: [APP] });
+
+    const res = await app.inject({ method: 'GET', url: '/stalls', headers: { origin: APP } });
+    expect(res.headers['access-control-allow-origin']).toBe(APP);
+    // The browser's check before a JSON GET.
+    const pre = await preflight(app, APP);
+    expect(pre.statusCode).toBe(204);
+    expect(pre.headers['access-control-allow-origin']).toBe(APP);
+    expect(String(pre.headers['access-control-allow-methods'])).toContain('GET');
+    await app.close();
+  });
+
+  it('does not let other sites call', async () => {
+    const app = buildApp({ store: fakeStore([]), corsOrigins: [APP] });
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/stalls',
+      headers: { origin: 'https://evil.example' },
+    });
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    expect(
+      (await preflight(app, 'https://evil.example')).headers['access-control-allow-origin'],
+    ).toBeUndefined();
+    await app.close();
+  });
+
+  it('adds no CORS headers when none are configured (dev, behind the proxy)', async () => {
+    const app = buildApp({ store: fakeStore([]), corsOrigins: [] });
+
+    const res = await app.inject({ method: 'GET', url: '/stalls', headers: { origin: APP } });
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    await app.close();
+  });
+});

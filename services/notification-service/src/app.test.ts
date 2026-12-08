@@ -38,9 +38,9 @@ describe('live streams', () => {
   let close: () => Promise<void> = async () => {};
   afterEach(() => close());
 
-  async function start() {
+  async function start(corsOrigins: string[] = []) {
     const liveUpdates = createLiveUpdates();
-    const app = buildApp({ liveUpdates });
+    const app = buildApp({ liveUpdates, corsOrigins });
     const base = await app.listen({ port: 0, host: '127.0.0.1' });
     close = () => app.close();
     return { app, liveUpdates, base };
@@ -80,6 +80,24 @@ describe('live streams', () => {
       }
     }
   }
+
+  it('lets the configured apps open a stream from a browser, and no other site', async () => {
+    const APP = 'https://stallcall.pages.dev';
+    const { base } = await start([APP]);
+    const stall = crypto.randomUUID();
+
+    const allowed = await fetch(`${base}/streams/stalls/${stall}`, { headers: { origin: APP } });
+    const other = await fetch(`${base}/streams/stalls/${stall}`, {
+      headers: { origin: 'https://evil.example' },
+    });
+
+    // Set by the CORS plugin, and kept although the stream writes its own headers.
+    expect(allowed.headers.get('access-control-allow-origin')).toBe(APP);
+    expect(allowed.headers.get('content-type')).toMatch(/^text\/event-stream/);
+    expect(other.headers.get('access-control-allow-origin')).toBeNull();
+    await allowed.body?.cancel();
+    await other.body?.cancel();
+  });
 
   it.each([
     ['stall', `/streams/stalls/${STALL}`],

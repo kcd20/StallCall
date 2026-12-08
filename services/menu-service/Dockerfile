@@ -14,9 +14,14 @@ COPY services/menu-service/package.json services/menu-service/
 RUN npm ci --omit=dev -w @stallcall/menu-service && npm cache clean --force
 COPY --from=build /repo/packages/shared/dist packages/shared/dist
 COPY --from=build /repo/services/menu-service/dist services/menu-service/dist
+# The schema and migrations, applied when the service starts (see CMD).
+COPY services/menu-service/prisma services/menu-service/prisma
+COPY services/menu-service/prisma.config.ts services/menu-service/
 COPY services/menu-service/public services/menu-service/public
 USER node
 WORKDIR /repo/services/menu-service
 ENV PORT=4001
 EXPOSE 4001
-CMD ["node", "dist/index.js"]
+# Bring the database up to date, then start. (Free hosting has no separate
+# step before a deploy; if a migration fails, the service doesn't start.)
+CMD ["sh", "-c", "../../node_modules/.bin/prisma migrate deploy && exec node dist/index.js"]

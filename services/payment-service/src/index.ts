@@ -17,6 +17,17 @@ const env = z
     RABBITMQ_URL: z.string().min(1),
     // How long sent outbox events are kept before the clean-up deletes them.
     OUTBOX_RETENTION_DAYS: z.coerce.number().positive().default(DEFAULT_RETENTION_DAYS),
+    // Comma-separated web addresses of the apps, e.g.
+    // "https://stallcall.pages.dev,https://stallcall-stalls.pages.dev".
+    CORS_ORIGINS: z
+      .string()
+      .default('')
+      .transform((list) =>
+        list
+          .split(',')
+          .map((origin) => origin.trim())
+          .filter(Boolean),
+      ),
   })
   .parse(process.env);
 
@@ -33,6 +44,7 @@ const app = buildApp(
     orders: createOrderClient(env.ORDER_SERVICE_URL),
     provider,
     outbox: { nudge: () => relay.nudge() },
+    corsOrigins: env.CORS_ORIGINS,
   },
   { logger: true },
 );

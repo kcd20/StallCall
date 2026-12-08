@@ -1,3 +1,4 @@
+import cors from '@fastify/cors';
 import Fastify, {
   type FastifyReply,
   type FastifyRequest,
@@ -24,13 +25,25 @@ const IdParamsSchema = z.object({ id: z.uuid() });
 // `liveUpdates`; tests publish to it directly.
 export interface AppDeps {
   liveUpdates?: LiveUpdates;
+  // Web addresses of the apps allowed to call from a browser (CORS_ORIGINS).
+  corsOrigins?: string[];
 }
 
 export function buildApp(
-  { liveUpdates = createLiveUpdates() }: AppDeps = {},
+  { liveUpdates = createLiveUpdates(), corsOrigins }: AppDeps = {},
   opts: FastifyServerOptions = {},
 ) {
   const app = Fastify(opts);
+  // In production the apps are served from other web addresses than the
+  // services, so browsers must be told those origins may call (CORS). Unset in
+  // dev, where Vite's proxy makes everything one origin.
+  if (corsOrigins?.length)
+    app.register(cors, {
+      origin: corsOrigins,
+      // The plugin allows only GET, HEAD and POST by default; the stall
+      // dashboard also PATCHes order statuses.
+      methods: ['GET', 'HEAD', 'POST', 'PATCH'],
+    });
 
   // Open streams, so shutdown can end them (otherwise the server would wait
   // for browsers to hang up).
@@ -57,6 +70,11 @@ export function buildApp(
       // From here on we write to the raw Node response ourselves.
       reply.hijack();
       const res = reply.raw;
+      // Headers already set on the reply, such as CORS's: writing to the raw
+      // response would otherwise leave them out.
+      for (const [name, value] of Object.entries(reply.getHeaders())) {
+        if (value !== undefined) res.setHeader(name, value);
+      }
       res.writeHead(200, {
         'content-type': 'text/event-stream; charset=utf-8',
         'cache-control': 'no-cache',

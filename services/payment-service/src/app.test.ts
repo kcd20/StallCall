@@ -442,3 +442,71 @@ describe('getPaymentProvider', () => {
     expect(() => getPaymentProvider('paypal')).toThrow();
   });
 });
+
+describe('CORS', () => {
+  const APP = 'https://stallcall.pages.dev';
+  const preflight = (app: { inject: ReturnType<typeof buildApp>['inject'] }, origin: string) =>
+    app.inject({
+      method: 'OPTIONS',
+      url: '/payments',
+      headers: {
+        origin,
+        'access-control-request-method': 'POST',
+        'access-control-request-headers': 'content-type',
+      },
+    });
+
+  it('lets the configured apps call from a browser', async () => {
+    const app = buildApp({
+      store: fakeStore(),
+      orders: fakeOrders(),
+      provider: getPaymentProvider('mock'),
+      outbox: { nudge: vi.fn() },
+      corsOrigins: [APP],
+    });
+
+    const res = await app.inject({ method: 'GET', url: '/health', headers: { origin: APP } });
+    expect(res.headers['access-control-allow-origin']).toBe(APP);
+    // The browser's check before a JSON POST.
+    const pre = await preflight(app, APP);
+    expect(pre.statusCode).toBe(204);
+    expect(pre.headers['access-control-allow-origin']).toBe(APP);
+    expect(String(pre.headers['access-control-allow-methods'])).toContain('POST');
+    await app.close();
+  });
+
+  it('does not let other sites call', async () => {
+    const app = buildApp({
+      store: fakeStore(),
+      orders: fakeOrders(),
+      provider: getPaymentProvider('mock'),
+      outbox: { nudge: vi.fn() },
+      corsOrigins: [APP],
+    });
+
+    const res = await app.inject({
+      method: 'GET',
+      url: '/health',
+      headers: { origin: 'https://evil.example' },
+    });
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    expect(
+      (await preflight(app, 'https://evil.example')).headers['access-control-allow-origin'],
+    ).toBeUndefined();
+    await app.close();
+  });
+
+  it('adds no CORS headers when none are configured (dev, behind the proxy)', async () => {
+    const app = buildApp({
+      store: fakeStore(),
+      orders: fakeOrders(),
+      provider: getPaymentProvider('mock'),
+      outbox: { nudge: vi.fn() },
+      corsOrigins: [],
+    });
+
+    const res = await app.inject({ method: 'GET', url: '/health', headers: { origin: APP } });
+    expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    await app.close();
+  });
+});

@@ -1,3 +1,4 @@
+import cors from '@fastify/cors';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import Fastify, { type FastifyBaseLogger, type FastifyServerOptions } from 'fastify';
@@ -31,6 +32,8 @@ export const SERVICE_NAME = 'order-service';
 // What the app needs from outside. index.ts passes the real Prisma store and
 // RabbitMQ publisher; tests pass fakes.
 export interface AppDeps {
+  // Web addresses of the apps allowed to call from a browser (CORS_ORIGINS).
+  corsOrigins?: string[];
   store: OrderStore;
   events: EventPublisher;
   // How long a customer has to pay for a checkout (default 15 minutes).
@@ -41,6 +44,16 @@ export const DEFAULT_PAY_WITHIN_MINUTES = 15;
 
 export function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
   const app = Fastify(opts);
+  // In production the apps are served from other web addresses than the
+  // services, so browsers must be told those origins may call (CORS). Unset in
+  // dev, where Vite's proxy makes everything one origin.
+  if (deps.corsOrigins?.length)
+    app.register(cors, {
+      origin: deps.corsOrigins,
+      // The plugin allows only GET, HEAD and POST by default; the stall
+      // dashboard also PATCHes order statuses.
+      methods: ['GET', 'HEAD', 'POST', 'PATCH'],
+    });
 
   // Let Fastify validate requests and responses with Zod schemas.
   app.setValidatorCompiler(validatorCompiler);

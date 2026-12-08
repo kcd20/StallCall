@@ -1,3 +1,4 @@
+import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
@@ -34,10 +35,22 @@ const PUBLIC_DIR = path.join(import.meta.dirname, '..', 'public');
 // tests pass a fake.
 export interface AppDeps {
   store: MenuStore;
+  // Web addresses of the apps allowed to call from a browser (CORS_ORIGINS).
+  corsOrigins?: string[];
 }
 
-export function buildApp({ store }: AppDeps, opts: FastifyServerOptions = {}) {
+export function buildApp({ store, corsOrigins }: AppDeps, opts: FastifyServerOptions = {}) {
   const app = Fastify(opts);
+  // In production the apps are served from other web addresses than the
+  // services, so browsers must be told those origins may call (CORS). Unset in
+  // dev, where Vite's proxy makes everything one origin.
+  if (corsOrigins?.length)
+    app.register(cors, {
+      origin: corsOrigins,
+      // The plugin allows only GET, HEAD and POST by default; the stall
+      // dashboard also PATCHes order statuses.
+      methods: ['GET', 'HEAD', 'POST', 'PATCH'],
+    });
 
   // Let Fastify validate requests and responses with Zod schemas.
   app.setValidatorCompiler(validatorCompiler);
