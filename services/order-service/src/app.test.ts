@@ -3,7 +3,7 @@ import { OrderStatusChangedSchema, type OrderStatusChanged } from '@stallcall/sh
 import { buildApp } from './app.js';
 import type { EventPublisher } from './events.js';
 import { formatOrderNumber } from './order-number.js';
-import type { NewOrder, OrderStore } from './order-store.js';
+import type { NewStallOrder, OrderStore } from './order-store.js';
 import type { Checkout, Order } from './schemas.js';
 
 // An in-memory stand-in for Postgres: same interface, rows in arrays.
@@ -11,7 +11,10 @@ function fakeStore(): OrderStore {
   const orders: Order[] = [];
   const checkouts: Omit<Checkout, 'orders'>[] = [];
 
-  function addOrder({ items, ...order }: NewOrder, checkoutId: string | null): Order {
+  function addOrder(
+    { items, ...order }: NewStallOrder & { customerName: string },
+    checkoutId: string,
+  ): Order {
     const now = new Date().toISOString();
     const created: Order = {
       ...order,
@@ -32,7 +35,6 @@ function fakeStore(): OrderStore {
   }
 
   return {
-    createOrder: async (order) => addOrder(order, null),
     createCheckout: async ({ customerName, totalCents, orders: stallOrders }) => {
       const checkout = { id: crypto.randomUUID(), totalCents, createdAt: new Date().toISOString() };
       checkouts.push(checkout);
@@ -111,77 +113,43 @@ describe('GET /health', () => {
   });
 });
 
-describe('POST /orders', () => {
-  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
-  afterAll(() => app.close());
+// Helpers for the tests below.
+type App = ReturnType<typeof buildApp>;
 
-  it('creates a PENDING_PAYMENT order with a server-calculated total', async () => {
-    const res = await app.inject({ method: 'POST', url: '/orders', payload: validOrder });
-
-    expect(res.statusCode).toBe(201);
-    expect(res.json()).toMatchObject({
-      orderNumber: 'A001',
-      stallId: STALL_ID,
-      customerName: 'Mei Ling',
-      status: 'PENDING_PAYMENT',
-      totalCents: 1080, // 2 × 450 + 1 × 180
-    });
-    expect(res.json().items).toHaveLength(2);
+// Places a one-stall checkout (the only way to order) and returns its order.
+async function placeOrder(app: App, { stallId = STALL_ID } = {}) {
+  const res = await app.inject({
+    method: 'POST',
+    url: '/checkouts',
+    payload: {
+      customerName: validOrder.customerName,
+      orders: [{ stallId, items: validOrder.items }],
+    },
   });
+  return (res.json() as Checkout).orders[0]!;
+}
 
-  it('fills in empty notes when none are given', async () => {
-    const res = await app.inject({ method: 'POST', url: '/orders', payload: validOrder });
+function setStatus(app: App, id: string, status: string) {
+  return app.inject({ method: 'PATCH', url: `/orders/${id}/status`, payload: { status } });
+}
 
-    const drink = res.json().items.find((i: { dishName: string }) => i.dishName === 'Barley Water');
-    expect(drink.notes).toBe('');
-  });
-
-  it('ignores a total sent by the client', async () => {
-    const res = await app.inject({
-      method: 'POST',
-      url: '/orders',
-      payload: { ...validOrder, totalCents: 1 },
-    });
-
-    expect(res.json().totalCents).toBe(1080);
-  });
-
-  it('ignores a status sent by the client', async () => {
-    const res = await app.inject({
-      method: 'POST',
-      url: '/orders',
-      payload: { ...validOrder, status: 'READY' },
-    });
-
-    expect(res.json().status).toBe('PENDING_PAYMENT');
-  });
-
-  const item = validOrder.items[0]!;
-  it.each([
-    ['no items', { ...validOrder, items: [] }],
-    ['a blank customer name', { ...validOrder, customerName: '  ' }],
-    ['a stallId that is not a UUID', { ...validOrder, stallId: 'stall-1' }],
-    ['a quantity of 0', { ...validOrder, items: [{ ...item, quantity: 0 }] }],
-    ['a price in dollars', { ...validOrder, items: [{ ...item, unitPriceCents: 4.5 }] }],
-    ['a negative price', { ...validOrder, items: [{ ...item, unitPriceCents: -450 }] }],
-  ])('returns 400 for %s', async (_label, payload) => {
-    const res = await app.inject({ method: 'POST', url: '/orders', payload });
-
-    expect(res.statusCode).toBe(400);
-  });
-});
+// Stands in for a successful payment, which moves an order to RECEIVED
+// without going through the API (see payment-consumer.ts).
+async function markPaid(store: OrderStore, id: string) {
+  await store.updateStatus(id, 'PENDING_PAYMENT', 'RECEIVED');
+}
 
 describe('GET /orders/:id', () => {
   const app = buildApp({ store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
-  it('returns an order that was created', async () => {
-    const created = await app.inject({ method: 'POST', url: '/orders', payload: validOrder });
+  it('returns an order that was placed', async () => {
+    const placed = await placeOrder(app);
 
-    const res = await app.inject({ method: 'GET', url: `/orders/${created.json().id}` });
+    const res = await app.inject({ method: 'GET', url: `/orders/${placed.id}` });
 
     expect(res.statusCode).toBe(200);
-    expect(res.json()).toEqual(created.json());
+    expect(res.json()).toEqual(placed);
   });
 
   it('returns 404 for an unknown order', async () => {
@@ -197,28 +165,6 @@ describe('GET /orders/:id', () => {
     expect(res.statusCode).toBe(400);
   });
 });
-
-// Helpers for the status tests below.
-type App = ReturnType<typeof buildApp>;
-
-async function placeOrder(app: App, overrides: Partial<typeof validOrder> = {}) {
-  const res = await app.inject({
-    method: 'POST',
-    url: '/orders',
-    payload: { ...validOrder, ...overrides },
-  });
-  return res.json() as Order;
-}
-
-function setStatus(app: App, id: string, status: string) {
-  return app.inject({ method: 'PATCH', url: `/orders/${id}/status`, payload: { status } });
-}
-
-// Stands in for a successful payment, which moves an order to RECEIVED
-// without going through the API (see payment-consumer.ts).
-async function markPaid(store: OrderStore, id: string) {
-  await store.updateStatus(id, 'PENDING_PAYMENT', 'RECEIVED');
-}
 
 describe('GET /stalls/:stallId/orders', () => {
   const OTHER_STALL = '6f1c2a4e-0000-4000-8000-000000000002';
@@ -422,6 +368,34 @@ describe('POST /checkouts', () => {
     expect(res.json().totalCents).toBe(1730);
   });
 
+  it('ignores a status sent by the client', async () => {
+    const res = await checkout({
+      ...validCheckout,
+      orders: validCheckout.orders.map((o) => ({ ...o, status: 'READY' })),
+    });
+
+    expect((res.json() as Checkout).orders.map((o) => o.status)).toEqual([
+      'PENDING_PAYMENT',
+      'PENDING_PAYMENT',
+    ]);
+  });
+
+  it('fills in empty notes when none are given', async () => {
+    const body = (await checkout(validCheckout)).json() as Checkout;
+
+    const drink = body.orders[0]!.items.find((i) => i.dishName === 'Barley Water');
+    expect(drink?.notes).toBe('');
+    expect(body.orders[0]!.items.find((i) => i.dishName === 'Steamed Chicken Rice')?.notes).toBe(
+      'less rice',
+    );
+  });
+
+  // A one-stall checkout whose only item (or stall id) is changed.
+  function withItem(change: object, stallId = STALL_ID) {
+    const item = { ...validOrder.items[0]!, ...change };
+    return { ...validCheckout, orders: [{ stallId, items: [item] }] };
+  }
+
   const tooManyStalls = Array.from({ length: 11 }, (_, i) => ({
     stallId: `6f1c2a4e-0000-4000-8000-${String(i).padStart(12, '0')}`,
     items: validOrder.items,
@@ -436,6 +410,10 @@ describe('POST /checkouts', () => {
     ['a stall with no items', { ...validCheckout, orders: [{ stallId: STALL_ID, items: [] }] }],
     ['more than 10 stalls', { ...validCheckout, orders: tooManyStalls }],
     ['a blank customer name', { ...validCheckout, customerName: ' ' }],
+    ['a stallId that is not a UUID', withItem({}, 'stall-1')],
+    ['a quantity of 0', withItem({ quantity: 0 })],
+    ['a price in dollars', withItem({ unitPriceCents: 4.5 })],
+    ['a negative price', withItem({ unitPriceCents: -450 })],
   ])('returns 400 for %s', async (_label, payload) => {
     const res = await checkout(payload);
 
@@ -515,7 +493,7 @@ describe('events', () => {
         occurredAt: order.updatedAt,
         orderId: order.id,
         stallId: STALL_ID,
-        checkoutId: null,
+        checkoutId: order.checkoutId,
         previousStatus: null,
         newStatus: 'PENDING_PAYMENT',
       },
@@ -570,7 +548,7 @@ describe('events', () => {
     expect((await setStatus(app, order.id, 'READY')).statusCode).toBe(409);
     expect((await setStatus(app, order.id, 'RECEIVED')).statusCode).toBe(409);
     expect((await setStatus(app, crypto.randomUUID(), 'PREPARING')).statusCode).toBe(404);
-    expect((await app.inject({ method: 'POST', url: '/orders', payload: {} })).statusCode).toBe(
+    expect((await app.inject({ method: 'POST', url: '/checkouts', payload: {} })).statusCode).toBe(
       400,
     );
     expect(published).toEqual([]);
@@ -587,14 +565,14 @@ describe('events', () => {
       { logger: { level: 'error', stream: { write: (line: string) => logs.push(line) } } },
     );
 
-    const res = await app.inject({ method: 'POST', url: '/orders', payload: validOrder });
+    const order = await placeOrder(app);
     await new Promise((resolve) => setImmediate(resolve)); // let the failed publish settle
 
-    expect(res.statusCode).toBe(201);
+    expect((await app.inject({ method: 'GET', url: `/orders/${order.id}` })).statusCode).toBe(200);
     expect(logs).toHaveLength(1);
     expect(JSON.parse(logs[0]!)).toMatchObject({
       msg: 'Failed to publish event',
-      orderId: (res.json() as Order).id,
+      orderId: order.id,
       err: { message: 'RabbitMQ is down' },
     });
     await app.close();
@@ -610,13 +588,9 @@ describe('API docs', () => {
 
     expect(res.statusCode).toBe(200);
     expect(Object.keys(res.json().paths)).toEqual(
-      expect.arrayContaining([
-        '/health',
-        '/orders',
-        '/orders/{id}',
-        '/checkouts',
-        '/checkouts/{id}',
-      ]),
+      expect.arrayContaining(['/health', '/orders/{id}', '/checkouts', '/checkouts/{id}']),
     );
+    // Every order is placed through a checkout, so it can be paid for.
+    expect(res.json().paths['/orders']).toBeUndefined();
   });
 });

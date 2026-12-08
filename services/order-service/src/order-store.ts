@@ -1,26 +1,22 @@
 import type { Db } from './db.js';
 import { Prisma } from './generated/prisma/client.js';
 import { formatOrderNumber } from './order-number.js';
-import type { Checkout, CreateOrderBody, Order, OrderStatus } from './schemas.js';
+import type { Checkout, CreateCheckoutBody, Order, OrderStatus } from './schemas.js';
 
-// What the routes hand the store: the validated body plus the total the
-// server worked out.
-export interface NewOrder extends CreateOrderBody {
-  totalCents: number;
-}
+// One stall's part of a new checkout, with the total the server worked out.
+export type NewStallOrder = CreateCheckoutBody['orders'][number] & { totalCents: number };
 
-// What the routes hand the store for a multi-stall checkout: one order per
-// stall with the totals the server worked out.
+// What the routes hand the store for a checkout: one order per stall, with
+// the totals the server worked out.
 export interface NewCheckout {
   customerName: string;
   totalCents: number;
-  orders: Omit<NewOrder, 'customerName'>[];
+  orders: NewStallOrder[];
 }
 
 // Everything the routes need from the database. Routes depend on this
 // interface, so tests can pass an in-memory fake instead of Postgres.
 export interface OrderStore {
-  createOrder(order: NewOrder): Promise<Order>;
   // Creates the checkout and all its orders together: all or nothing.
   createCheckout(checkout: NewCheckout): Promise<Checkout>;
   // null when no checkout has this id.
@@ -95,18 +91,6 @@ export function createPrismaOrderStore(db: Db): OrderStore {
   }
 
   return {
-    async createOrder({ items, ...order }) {
-      const orderNumber = (await nextOrderNumbers(1))[0]!;
-
-      // One create call inserts the order and its items together: either all
-      // rows are saved or none are.
-      const row = await db.order.create({
-        data: { ...order, orderNumber, items: { create: items } },
-        select: orderFields,
-      });
-      return toApi(row);
-    },
-
     async createCheckout({ customerName, totalCents, orders }) {
       const numbers = await nextOrderNumbers(orders.length);
 

@@ -34,7 +34,7 @@ type Responder = (url: string, init?: RequestInit) => Response | Promise<Respons
 // Replaces the browser's fetch. Each call is answered by the route whose URL
 // matches; `routes` maps a URL to a function (or a list of functions, used
 // one per call, the last one repeating). A key can start with a method, as
-// in 'POST /api/order/orders'; without one it means GET.
+// in 'POST /api/order/checkouts'; without one it means GET.
 export function mockFetch(routes: Record<string, Responder | Responder[]>) {
   const calls = new Map<string, number>();
   const fetch = vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {

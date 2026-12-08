@@ -1,6 +1,6 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from './db.js';
-import { createPrismaOrderStore, type NewOrder, type OrderStore } from './order-store.js';
+import { createPrismaOrderStore, type OrderStore } from './order-store.js';
 import { createTestDb, emptyTables, hasTestDb } from './test-db.js';
 
 // These run the real Prisma store against Postgres (see test-db.ts), to check
@@ -12,16 +12,6 @@ const OTHER_STALL = '22222222-2222-4222-8222-222222222222';
 
 function item(dishName: string, unitPriceCents = 450, quantity = 1) {
   return { dishId: crypto.randomUUID(), dishName, unitPriceCents, quantity, notes: '' };
-}
-
-function newOrder(overrides: Partial<NewOrder> = {}): NewOrder {
-  return {
-    stallId: STALL,
-    customerName: 'Mei Ling',
-    items: [item('Chicken Rice')],
-    totalCents: 450,
-    ...overrides,
-  };
 }
 
 describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
@@ -37,18 +27,26 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
 
   afterAll(() => db.$disconnect());
 
-  describe('createOrder', () => {
+  // Places a one-stall checkout (the only way to order) and returns its order.
+  async function placeOrder({ stallId = STALL, items = [item('Chicken Rice')] } = {}) {
+    const totalCents = items.reduce((sum, i) => sum + i.unitPriceCents * i.quantity, 0);
+    const checkout = await store.createCheckout({
+      customerName: 'Mei Ling',
+      totalCents,
+      orders: [{ stallId, items, totalCents }],
+    });
+    return checkout.orders[0]!;
+  }
+
+  describe('saving orders', () => {
     it('saves the order with its items and returns it in API shape', async () => {
-      const order = await store.createOrder(
-        newOrder({
-          items: [item('Teh Peng', 180, 2), { ...item('Chicken Rice'), notes: 'no chilli' }],
-          totalCents: 810,
-        }),
-      );
+      const order = await placeOrder({
+        items: [item('Teh Peng', 180, 2), { ...item('Chicken Rice'), notes: 'no chilli' }],
+      });
 
       expect(order).toMatchObject({
         stallId: STALL,
-        checkoutId: null,
+        checkoutId: expect.any(String),
         customerName: 'Mei Ling',
         status: 'PENDING_PAYMENT',
         totalCents: 810,
@@ -64,15 +62,13 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
     });
 
     it('numbers orders A001, A002, … from the database sequence', async () => {
-      const first = await store.createOrder(newOrder());
-      const second = await store.createOrder(newOrder({ stallId: OTHER_STALL }));
+      const first = await placeOrder();
+      const second = await placeOrder({ stallId: OTHER_STALL });
       expect([first.orderNumber, second.orderNumber]).toEqual(['A001', 'A002']);
     });
 
     it('never hands out the same number to orders placed at the same moment', async () => {
-      const orders = await Promise.all(
-        Array.from({ length: 10 }, () => store.createOrder(newOrder())),
-      );
+      const orders = await Promise.all(Array.from({ length: 10 }, () => placeOrder()));
       expect(new Set(orders.map((o) => o.orderNumber)).size).toBe(10);
     });
   });
@@ -126,9 +122,9 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
     });
 
     it("lists only the stall's own orders, newest first, optionally by status", async () => {
-      const older = await store.createOrder(newOrder());
-      await store.createOrder(newOrder({ stallId: OTHER_STALL }));
-      const newer = await store.createOrder(newOrder());
+      const older = await placeOrder();
+      await placeOrder({ stallId: OTHER_STALL });
+      const newer = await placeOrder();
       await store.updateStatus(newer.id, 'PENDING_PAYMENT', 'RECEIVED');
 
       const all = await store.listStallOrders(STALL);
@@ -141,7 +137,7 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
 
   describe('updateStatus', () => {
     it('changes the status and bumps updatedAt', async () => {
-      const order = await store.createOrder(newOrder());
+      const order = await placeOrder();
       await new Promise((resolve) => setTimeout(resolve, 5)); // let the clock move on
       const updated = await store.updateStatus(order.id, 'PENDING_PAYMENT', 'RECEIVED');
 
@@ -150,7 +146,7 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
     });
 
     it('returns null and changes nothing when the status has already moved on', async () => {
-      const order = await store.createOrder(newOrder());
+      const order = await placeOrder();
       await store.updateStatus(order.id, 'PENDING_PAYMENT', 'RECEIVED');
 
       // A second tablet still thinks the order is PENDING_PAYMENT.
@@ -159,7 +155,7 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
     });
 
     it('lets only one of two simultaneous changes win', async () => {
-      const order = await store.createOrder(newOrder());
+      const order = await placeOrder();
       const results = await Promise.all([
         store.updateStatus(order.id, 'PENDING_PAYMENT', 'RECEIVED'),
         store.updateStatus(order.id, 'PENDING_PAYMENT', 'CANCELLED'),

@@ -30,12 +30,6 @@ const CustomerNameSchema = z
 
 const OrderItemsInputSchema = z.array(OrderItemInputSchema).min(1).max(20);
 
-export const CreateOrderBodySchema = z.object({
-  stallId: z.uuid(),
-  customerName: CustomerNameSchema,
-  items: OrderItemsInputSchema,
-});
-
 // A stall can only appear once: its dishes all go in one order.
 export const MAX_STALLS_PER_CHECKOUT = 10;
 
@@ -121,7 +115,6 @@ export const HealthSchema = z.object({
 });
 
 // z.output: the shape after defaults (notes: '') are filled in.
-export type CreateOrderBody = z.output<typeof CreateOrderBodySchema>;
 export type CreateCheckoutBody = z.output<typeof CreateCheckoutBodySchema>;
 export type Checkout = z.infer<typeof CheckoutSchema>;
 export type Order = z.infer<typeof OrderSchema>;

@@ -38,8 +38,8 @@ model Checkout {
 
 model Order {
   id           String      @id @default(uuid()) @db.Uuid
-  // The checkout this order was placed in. Null for orders placed on their
-  // own with POST /orders.
+  // The checkout this order was placed in. Every order is placed in one now;
+  // null only for orders from before checkouts existed (the old POST /orders).
   checkoutId   String?     @map("checkout_id") @db.Uuid
   checkout     Checkout?   @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
   // Short label shown to customers and called out at the stall, e.g. "A042".

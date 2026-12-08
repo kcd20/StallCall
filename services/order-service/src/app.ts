@@ -16,7 +16,6 @@ import {
   CheckoutParamsSchema,
   CheckoutSchema,
   CreateCheckoutBodySchema,
-  CreateOrderBodySchema,
   ErrorSchema,
   HealthSchema,
   OrderListSchema,
@@ -67,27 +66,6 @@ function routes({ store, events }: AppDeps): FastifyPluginAsyncZod {
       '/health',
       { schema: { tags: ['health'], response: { 200: HealthSchema } } },
       async () => ({ status: 'ok' as const, service: SERVICE_NAME }),
-    );
-
-    app.post(
-      '/orders',
-      {
-        schema: {
-          tags: ['orders'],
-          summary: 'Place an order; it starts as PENDING_PAYMENT',
-          body: CreateOrderBodySchema,
-          response: { 201: OrderSchema, 400: ErrorSchema },
-        },
-      },
-      async (request, reply) => {
-        const order = await store.createOrder({
-          ...request.body,
-          totalCents: calculateTotalCents(request.body.items),
-        });
-
-        announce(request.log, [orderStatusChanged(order, null)]);
-        return reply.code(201).send(order);
-      },
     );
 
     app.post(
