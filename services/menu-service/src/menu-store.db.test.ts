@@ -1,0 +1,157 @@
+import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import type { Db } from './db.js';
+import { createPrismaMenuStore, type MenuStore } from './menu-store.js';
+import { createTestDb, emptyTables, hasTestDb } from './test-db.js';
+
+// These run the real Prisma store against Postgres (see test-db.ts), to check
+// what the in-memory fake in app.test.ts can't: SQL sorting, partial updates
+// and how "not found" errors from Postgres become null.
+
+describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
+  let db: Db;
+  let store: MenuStore;
+
+  beforeAll(() => {
+    db = createTestDb();
+    store = createPrismaMenuStore(db);
+  });
+
+  beforeEach(() => emptyTables(db));
+
+  afterAll(() => db.$disconnect());
+
+  function addStall(hawkerCentre: string, stallNumber: string, name = 'Ah Kow Chicken Rice') {
+    return db.stall.create({ data: { name, stallNumber, hawkerCentre, cuisine: 'Chinese' } });
+  }
+
+  function addDish(stallId: string, name: string, priceCents = 450) {
+    return db.dish.create({ data: { stallId, name, priceCents } });
+  }
+
+  describe('listStalls', () => {
+    it('sorts by hawker centre, then stall number, without dishes', async () => {
+      const b = await addStall('Maxwell Food Centre', '#01-10');
+      const a = await addStall('Maxwell Food Centre', '#01-02');
+      const c = await addStall('Amoy Street Food Centre', '#02-05');
+      await addDish(a.id, 'Chicken Rice');
+
+      const stalls = await store.listStalls();
+
+      expect(stalls.map((s) => s.id)).toEqual([c.id, a.id, b.id]);
+      expect(stalls[1]).toEqual({
+        id: a.id,
+        name: 'Ah Kow Chicken Rice',
+        stallNumber: '#01-02',
+        hawkerCentre: 'Maxwell Food Centre',
+        cuisine: 'Chinese',
+        // Defaults from the database
+        isOpen: true,
+        avgPrepMinutes: 10,
+      });
+    });
+  });
+
+  describe('getStall', () => {
+    it('returns the stall with only its own dishes, sorted by name', async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+      const other = await addStall('Maxwell Food Centre', '#01-10', 'Lim Brothers');
+      await addDish(stall.id, 'Roasted Chicken Rice', 500);
+      await addDish(stall.id, 'Half Chicken', 1600);
+      await addDish(other.id, 'Char Kway Teow');
+
+      const detail = await store.getStall(stall.id);
+
+      expect(detail?.dishes.map((d) => [d.name, d.priceCents])).toEqual([
+        ['Half Chicken', 1600],
+        ['Roasted Chicken Rice', 500],
+      ]);
+      expect(detail?.dishes[0]).toMatchObject({
+        description: '',
+        isAvailable: true,
+        imageUrl: null,
+      });
+    });
+
+    it('returns null for a stall that does not exist', async () => {
+      expect(await store.getStall(crypto.randomUUID())).toBeNull();
+    });
+  });
+
+  describe('updateStall', () => {
+    it('changes only the fields that were sent', async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+
+      // Zod leaves unsent fields as undefined: they must not overwrite anything.
+      const updated = await store.updateStall(stall.id, {
+        isOpen: false,
+        avgPrepMinutes: undefined,
+      });
+
+      expect(updated).toMatchObject({ isOpen: false, avgPrepMinutes: 10 });
+      expect(await store.updateStall(stall.id, { avgPrepMinutes: 25 })).toMatchObject({
+        isOpen: false,
+        avgPrepMinutes: 25,
+      });
+    });
+
+    it('returns null for a stall that does not exist', async () => {
+      expect(await store.updateStall(crypto.randomUUID(), { isOpen: false })).toBeNull();
+    });
+  });
+
+  describe('createDish', () => {
+    it("adds the dish to the stall's menu", async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+
+      const dish = await store.createDish(stall.id, {
+        name: 'Steamed Chicken Rice',
+        description: 'With chilli and ginger',
+        priceCents: 450,
+        isAvailable: true,
+        imageUrl: '/images/dishes/steamed-chicken-rice.jpg',
+      });
+
+      expect(dish).toEqual({
+        id: expect.any(String),
+        name: 'Steamed Chicken Rice',
+        description: 'With chilli and ginger',
+        priceCents: 450,
+        isAvailable: true,
+        imageUrl: '/images/dishes/steamed-chicken-rice.jpg',
+      });
+      expect((await store.getStall(stall.id))?.dishes).toEqual([dish]);
+    });
+
+    it('returns null for a stall that does not exist', async () => {
+      const dish = {
+        name: 'Laksa',
+        description: '',
+        priceCents: 500,
+        isAvailable: true,
+        imageUrl: null,
+      };
+      expect(await store.createDish(crypto.randomUUID(), dish)).toBeNull();
+      expect(await db.dish.count()).toBe(0);
+    });
+  });
+
+  describe('updateDish', () => {
+    it('changes only the fields that were sent', async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+      const dish = await addDish(stall.id, 'Chicken Rice', 450);
+
+      expect(await store.updateDish(dish.id, { isAvailable: false })).toMatchObject({
+        priceCents: 450,
+        isAvailable: false,
+      });
+      expect(await store.updateDish(dish.id, { priceCents: 500 })).toMatchObject({
+        priceCents: 500,
+        isAvailable: false,
+      });
+    });
+
+    it('returns null for a dish that does not exist', async () => {
+      expect(await store.updateDish(crypto.randomUUID(), { isAvailable: false })).toBeNull();
+    });
+  });
+});
