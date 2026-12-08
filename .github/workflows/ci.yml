@@ -7,6 +7,23 @@ on:
 jobs:
   build-test:
     runs-on: ubuntu-latest
+    # A throwaway Postgres for the database tests (*.db.test.ts). It only
+    # lives for this job, so the password is not a secret.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: stallcall
+          POSTGRES_PASSWORD: stallcall
+          POSTGRES_DB: stallcall_test
+        ports:
+          - 5432:5432
+        # Steps start only once Postgres accepts connections.
+        options: >-
+          --health-cmd "pg_isready -U stallcall -d stallcall_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
 
@@ -32,6 +49,8 @@ jobs:
       # Runs every package's tests once, measuring coverage as it goes.
       - name: Test
         run: npm run test:coverage
+        env:
+          TEST_DATABASE_URL: postgres://stallcall:stallcall@localhost:5432/stallcall_test
       # A per-package coverage table on the run's summary page, even when a
       # test failed (the packages that ran still have numbers).
       - name: Coverage summary
