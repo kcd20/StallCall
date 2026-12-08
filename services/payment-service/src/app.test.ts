@@ -108,6 +108,17 @@ describe('GET /health', () => {
   });
 });
 
+describe("GET /wake (the apps' wake-up check)", () => {
+  it('returns ok with the service name', async () => {
+    const { app } = setup();
+    const res = await app.inject({ method: 'GET', url: '/wake' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ status: 'ok', service: 'payment-service' });
+    await app.close();
+  });
+});
+
 describe('POST /payments', () => {
   it("creates a pending payment for the checkout's total from order-service", async () => {
     const { app, pay } = setup();

@@ -115,6 +115,18 @@ describe('GET /health', () => {
   });
 });
 
+describe("GET /wake (the apps' wake-up check)", () => {
+  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
+  afterAll(() => app.close());
+
+  it('returns ok with the service name', async () => {
+    const res = await app.inject({ method: 'GET', url: '/wake' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ status: 'ok', service: 'order-service' });
+  });
+});
+
 // Helpers for the tests below.
 type App = ReturnType<typeof buildApp>;
 

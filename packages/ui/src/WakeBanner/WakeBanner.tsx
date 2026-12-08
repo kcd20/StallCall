@@ -2,8 +2,12 @@ import { useEffect, useState } from 'react';
 import styles from './WakeBanner.module.css';
 
 export interface WakeBannerProps {
-  /** Every service's health check, e.g. ".../health". Asked all at once. */
-  healthUrls: readonly string[];
+  /**
+   * Every service's wake-up check, asked all at once, e.g. ".../wake". Not
+   * ".../health" on Render: EasyPrivacy (uBlock Origin and other blockers)
+   * blocks every onrender.com/health request.
+   */
+  urls: readonly string[];
   /** Quick answers mean nothing was asleep: say nothing for this long. */
   showAfterMs?: number;
   /** Then tell the customer something is wrong. */
@@ -19,14 +23,14 @@ type State = 'checking' | 'waking' | 'awake' | 'failed';
 // than one after another as each screen needs them), and says what's going on
 // if it takes more than a moment.
 export function WakeBanner({
-  healthUrls,
+  urls: wakeUrls,
   showAfterMs = 1500,
   giveUpAfterMs = 90_000,
   retryEveryMs = 3000,
 }: WakeBannerProps) {
   const [state, setState] = useState<State>('checking');
   const [attempt, setAttempt] = useState(0);
-  const urls = healthUrls.join('\n');
+  const urls = wakeUrls.join('\n');
 
   useEffect(() => {
     const controller = new AbortController();

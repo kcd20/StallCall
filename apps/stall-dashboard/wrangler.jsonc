@@ -1,8 +1,11 @@
 // Cloudflare Workers config for this app: the built files in ./dist are
 // served as static assets, and any path that isn't a file gets index.html,
 // so deep links like /checkouts/… work on refresh. No server code.
-// Cloudflare builds it from the repo root, then deploys with:
-//   npx wrangler deploy --config apps/stall-dashboard/wrangler.jsonc
+// Cloudflare Worker settings: Root directory `apps/stall-dashboard` (this folder, so
+// Cloudflare finds this file instead of guessing at the repo root); Build
+// command `cd ../.. && npm ci && npm run build -w @stallcall/shared -w
+// @stallcall/stall-dashboard` (installs the whole workspace from the root); Deploy
+// command `npx wrangler deploy`.
 {
   "name": "stallcall-stalls",
   "compatibility_date": "2026-12-01",

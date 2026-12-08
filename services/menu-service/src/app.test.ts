@@ -84,6 +84,18 @@ describe('GET /health', () => {
   });
 });
 
+describe("GET /wake (the apps' wake-up check)", () => {
+  const app = buildApp({ store: fakeStore([]) });
+  afterAll(() => app.close());
+
+  it('returns ok with the service name', async () => {
+    const res = await app.inject({ method: 'GET', url: '/wake' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ status: 'ok', service: 'menu-service' });
+  });
+});
+
 describe('GET /stalls', () => {
   it('returns every stall from the store, without dishes', async () => {
     const app = buildApp({ store: fakeStore([chickenRice, laksa]) });

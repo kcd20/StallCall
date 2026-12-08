@@ -53,6 +53,10 @@ export function buildApp(
   });
 
   app.get('/health', async () => ({ status: 'ok', service: SERVICE_NAME }));
+  // The same check for the apps' wake-up banner. Browsers can't use /health:
+  // EasyPrivacy (uBlock Origin and other blockers) blocks every
+  // onrender.com/health request. Render's own checks still use /health.
+  app.get('/wake', async () => ({ status: 'ok', service: SERVICE_NAME }));
 
   // Server-Sent Events: the response stays open and the server writes an
   // `order-changed` message whenever a watched order changes. Browsers read it

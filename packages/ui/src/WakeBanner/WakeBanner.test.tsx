@@ -3,7 +3,7 @@ import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { WakeBanner } from './WakeBanner.tsx';
 
-const URLS = ['/api/menu/health', '/api/order/health'];
+const URLS = ['/api/menu/wake', '/api/order/wake'];
 
 // Each URL answers when told to: `wakeUp(url)`. Until then the request hangs,
 // like a sleeping service's.
@@ -35,7 +35,7 @@ describe('WakeBanner', () => {
   it('wakes every service at once', () => {
     const { fetch } = sleepingServices();
 
-    render(<WakeBanner healthUrls={URLS} />);
+    render(<WakeBanner urls={URLS} />);
 
     expect(fetch.mock.calls.map(([url]) => url)).toEqual(URLS);
   });
@@ -46,7 +46,7 @@ describe('WakeBanner', () => {
       vi.fn(async () => new Response('{}', { status: 200 })),
     );
 
-    render(<WakeBanner healthUrls={URLS} />);
+    render(<WakeBanner urls={URLS} />);
     await act(() => vi.advanceTimersByTimeAsync(5000));
 
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
@@ -54,7 +54,7 @@ describe('WakeBanner', () => {
 
   it('explains the wait while they wake, and goes away once all are up', async () => {
     const { wakeUp } = sleepingServices();
-    render(<WakeBanner healthUrls={URLS} />);
+    render(<WakeBanner urls={URLS} />);
 
     // Not straight away: a quick answer would make a flash of banner.
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
@@ -63,9 +63,9 @@ describe('WakeBanner', () => {
     await act(() => vi.advanceTimersByTimeAsync(500));
     expect(screen.getByRole('status')).toHaveTextContent('Waking up the kitchen…');
 
-    await wakeUp('/api/menu/health');
+    await wakeUp('/api/menu/wake');
     expect(screen.getByRole('status')).toBeInTheDocument();
-    await wakeUp('/api/order/health');
+    await wakeUp('/api/order/wake');
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
@@ -76,7 +76,7 @@ describe('WakeBanner', () => {
       .mockResolvedValue(new Response('{}', { status: 200 }));
     vi.stubGlobal('fetch', fetch);
 
-    render(<WakeBanner healthUrls={['/api/menu/health']} retryEveryMs={3000} />);
+    render(<WakeBanner urls={['/api/menu/wake']} retryEveryMs={3000} />);
     await act(() => vi.advanceTimersByTimeAsync(3000));
 
     expect(fetch).toHaveBeenCalledTimes(2);
@@ -86,7 +86,7 @@ describe('WakeBanner', () => {
   it('says so when a service never answers, and can try again', async () => {
     const fetch = vi.fn().mockRejectedValue(new TypeError('Failed to fetch'));
     vi.stubGlobal('fetch', fetch);
-    render(<WakeBanner healthUrls={['/api/menu/health']} giveUpAfterMs={10_000} />);
+    render(<WakeBanner urls={['/api/menu/wake']} giveUpAfterMs={10_000} />);
 
     await act(() => vi.advanceTimersByTimeAsync(12_000));
     expect(screen.getByRole('status')).toHaveTextContent('Can’t reach the kitchen.');
@@ -103,7 +103,7 @@ describe('WakeBanner', () => {
     const fetch = vi.fn();
     vi.stubGlobal('fetch', fetch);
 
-    render(<WakeBanner healthUrls={[]} />);
+    render(<WakeBanner urls={[]} />);
     await act(() => vi.advanceTimersByTimeAsync(5000));
 
     expect(fetch).not.toHaveBeenCalled();

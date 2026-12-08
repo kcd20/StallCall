@@ -82,6 +82,15 @@ function routes(store: MenuStore): FastifyPluginAsyncZod {
       async () => ({ status: 'ok' as const, service: SERVICE_NAME }),
     );
 
+    // The same check for the apps' wake-up banner. Browsers can't use /health:
+    // EasyPrivacy (uBlock Origin and other blockers) blocks every
+    // onrender.com/health request. Render's own checks still use /health.
+    app.get(
+      '/wake',
+      { schema: { tags: ['health'], response: { 200: HealthSchema } } },
+      async () => ({ status: 'ok' as const, service: SERVICE_NAME }),
+    );
+
     app.get(
       '/stalls',
       {

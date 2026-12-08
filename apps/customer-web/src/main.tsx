@@ -5,7 +5,7 @@ import { WakeBanner } from '@stallcall/ui';
 import { BrowserRouter } from 'react-router';
 import '@stallcall/ui/tokens.css';
 import './index.css';
-import { HEALTH_URLS } from './api.ts';
+import { WAKE_URLS } from './api.ts';
 import App from './App.tsx';
 import { CartProvider } from './cart/CartProvider.tsx';
 import { shouldRetry } from './retry.ts';
@@ -18,7 +18,7 @@ const queryClient = new QueryClient({ defaultOptions: { queries: { retry: should
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
     {/* Outside the app itself, so the app's tests don't wake anything. */}
-    <WakeBanner healthUrls={HEALTH_URLS} />
+    <WakeBanner urls={WAKE_URLS} />
     <QueryClientProvider client={queryClient}>
       <BrowserRouter>
         <CartProvider>

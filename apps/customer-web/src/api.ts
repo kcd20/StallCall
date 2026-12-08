@@ -10,10 +10,8 @@ const PAYMENT_API: string = import.meta.env.VITE_PAYMENT_API_URL ?? '/api/paymen
 const LIVE_API: string = import.meta.env.VITE_LIVE_API_URL ?? '/api/live';
 
 // Every service this app uses, to wake them all at once when it opens (see
-// WakeBanner).
-export const HEALTH_URLS = [MENU_API, ORDER_API, PAYMENT_API, LIVE_API].map(
-  (api) => `${api}/health`,
-);
+// WakeBanner). Their /wake check, because blockers stop /health on Render.
+export const WAKE_URLS = [MENU_API, ORDER_API, PAYMENT_API, LIVE_API].map((api) => `${api}/wake`);
 
 // notification-service's streams of changes to a checkout's or an order's status.
 export function checkoutStreamUrl(checkoutId: string): string {

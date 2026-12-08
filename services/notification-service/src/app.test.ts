@@ -32,6 +32,18 @@ describe('GET /health', () => {
   });
 });
 
+describe("GET /wake (the apps' wake-up check)", () => {
+  const app = buildApp();
+
+  it('returns ok with the service name', async () => {
+    const res = await app.inject({ method: 'GET', url: '/wake' });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual({ status: 'ok', service: 'notification-service' });
+    await app.close();
+  });
+});
+
 // Streams never finish, so these tests run a real server on a free port and
 // read the response bit by bit, as a browser's EventSource would.
 describe('live streams', () => {
