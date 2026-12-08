@@ -14,6 +14,8 @@ import {
   CreatePaymentBodySchema,
   ErrorSchema,
   HealthSchema,
+  MOCK_DECLINE_REASON,
+  MockResultBodySchema,
   PaymentParamsSchema,
   PaymentSchema,
 } from './schemas.js';
@@ -142,6 +144,44 @@ function routes({ store, orders, provider }: AppDeps): FastifyPluginAsyncZod {
         return payment;
       },
     );
+
+    // Only with the mock provider: stands in for the card form and the
+    // provider's "payment finished" callback (a Stripe webhook, later). No real
+    // money moves either way.
+    if (provider.name === 'mock') {
+      app.post(
+        '/payments/:id/mock-result',
+        {
+          schema: {
+            tags: ['payments'],
+            summary: 'Mock provider only: finish a pending payment as paid or declined',
+            params: PaymentParamsSchema,
+            body: MockResultBodySchema,
+            response: { 200: PaymentSchema, 400: ErrorSchema, 404: ErrorSchema, 409: ErrorSchema },
+          },
+        },
+        async (request, reply) => {
+          const { id } = request.params;
+          const result =
+            request.body.outcome === 'pay'
+              ? ({ status: 'SUCCEEDED' } as const)
+              : ({ status: 'FAILED', reason: MOCK_DECLINE_REASON } as const);
+
+          const finished = await store.complete(id, result);
+          if (finished) return finished;
+
+          const payment = await store.get(id);
+          if (!payment) return reply.code(404).send(notFound('Payment not found'));
+          return reply
+            .code(409)
+            .send(
+              conflict(
+                `This payment has already ${payment.status === 'SUCCEEDED' ? 'succeeded' : 'failed'}`,
+              ),
+            );
+        },
+      );
+    }
   };
 }
 

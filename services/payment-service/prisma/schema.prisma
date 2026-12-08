@@ -45,3 +45,26 @@ model Payment {
   @@map("payments")
   @@schema("payments")
 }
+
+// Events waiting to be published to RabbitMQ (the "transactional outbox").
+// A payment's result and its event are saved in the same transaction, so an
+// event can't be lost between the two; a background sender then publishes
+// unsent rows and marks them sent. RabbitMQ being down only delays them.
+model OutboxEvent {
+  // The event's own eventId, so consumers can skip duplicates.
+  id          String    @id @db.Uuid
+  // e.g. "PaymentSucceeded"; also the RabbitMQ routing key.
+  type        String
+  // The whole event, valid under @stallcall/shared's schema.
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  // When RabbitMQ confirmed it; null while waiting to be sent.
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+  // Failed send attempts so far, and the last error, to spot a stuck event.
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox_events")
+  @@schema("payments")
+}

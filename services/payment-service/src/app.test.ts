@@ -1,6 +1,7 @@
 import type { OrderStatus } from '@stallcall/shared';
 import { describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
+import { paymentEvent, type PaymentEvent } from './events.js';
 import { OrderServiceError, type OrderClient } from './order-client.js';
 import type { NewPayment, PaymentStore } from './payment-store.js';
 import { getPaymentProvider } from './providers/index.js';
@@ -9,12 +10,18 @@ import type { OrderServiceCheckout, Payment, PaymentStatus } from './schemas.js'
 const CHECKOUT = '22222222-2222-4222-8222-222222222222';
 
 // An in-memory stand-in for Postgres, with the same "one active payment per
-// checkout" rule as the real index.
+// checkout" rule as the real index. `outbox` collects the events that
+// complete() saves for sending.
 function fakeStore() {
   const payments: Payment[] = [];
+  const outbox: PaymentEvent[] = [];
   const isActive = (p: Payment) => p.status === 'PENDING' || p.status === 'SUCCEEDED';
 
-  const store: PaymentStore & { setStatus(id: string, status: PaymentStatus): void } = {
+  const store: PaymentStore & {
+    outbox: PaymentEvent[];
+    setStatus(id: string, status: PaymentStatus): void;
+  } = {
+    outbox,
     findActive: async (checkoutId) =>
       payments.find((p) => p.checkoutId === checkoutId && isActive(p)) ?? null,
     create: async ({ providerPaymentId: _, ...payment }: NewPayment) => {
@@ -33,6 +40,15 @@ function fakeStore() {
       return created;
     },
     get: async (id) => payments.find((p) => p.id === id) ?? null,
+    complete: async (id, result) => {
+      const payment = payments.find((p) => p.id === id && p.status === 'PENDING');
+      if (!payment) return null;
+      payment.status = result.status;
+      payment.failureReason = result.status === 'FAILED' ? result.reason : null;
+      payment.updatedAt = new Date().toISOString();
+      outbox.push(paymentEvent(payment));
+      return { ...payment };
+    },
     setStatus(id, status) {
       payments.find((p) => p.id === id)!.status = status;
     },
@@ -217,6 +233,84 @@ describe('GET /payments/:id', () => {
     const { app } = setup();
 
     const res = await app.inject({ method: 'GET', url: `/payments/${crypto.randomUUID()}` });
+
+    expect(res.statusCode).toBe(404);
+    await app.close();
+  });
+});
+
+describe('POST /payments/:id/mock-result', () => {
+  async function started() {
+    const { app, store, pay } = setup();
+    const payment = (await pay()).json() as Payment;
+    const finish = (outcome: string, id = payment.id) =>
+      app.inject({ method: 'POST', url: `/payments/${id}/mock-result`, payload: { outcome } });
+    return { app, store: store as ReturnType<typeof fakeStore>, payment, finish };
+  }
+
+  it('marks the payment paid and queues PaymentSucceeded for sending', async () => {
+    const { app, store, payment, finish } = await started();
+
+    const res = await finish('pay');
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toMatchObject({ id: payment.id, status: 'SUCCEEDED', failureReason: null });
+    expect(store.outbox).toEqual([
+      expect.objectContaining({
+        type: 'PaymentSucceeded',
+        checkoutId: CHECKOUT,
+        paymentId: payment.id,
+        amountCents: 2050,
+        currency: 'SGD',
+      }),
+    ]);
+    await app.close();
+  });
+
+  it('declines the payment with a reason and queues PaymentFailed', async () => {
+    const { app, store, finish } = await started();
+
+    const res = await finish('decline');
+
+    expect(res.json()).toMatchObject({ status: 'FAILED', failureReason: 'Card declined' });
+    expect(store.outbox).toEqual([
+      expect.objectContaining({ type: 'PaymentFailed', reason: 'Card declined' }),
+    ]);
+    await app.close();
+  });
+
+  it('refuses to finish a payment twice, and queues nothing more', async () => {
+    const { app, store, finish } = await started();
+    await finish('pay');
+
+    const again = await finish('decline');
+
+    expect(again.statusCode).toBe(409);
+    expect(again.json().message).toBe('This payment has already succeeded');
+    expect(store.outbox).toHaveLength(1);
+    await app.close();
+  });
+
+  it('returns 404 for an unknown payment and 400 for an unknown outcome', async () => {
+    const { app, finish } = await started();
+
+    expect((await finish('pay', crypto.randomUUID())).statusCode).toBe(404);
+    expect((await finish('refund')).statusCode).toBe(400);
+    await app.close();
+  });
+
+  it('does not exist unless the mock provider is in use', async () => {
+    const app = buildApp({
+      store: fakeStore(),
+      orders: fakeOrders(),
+      provider: getPaymentProvider('stripe'),
+    });
+
+    const res = await app.inject({
+      method: 'POST',
+      url: `/payments/${crypto.randomUUID()}/mock-result`,
+      payload: { outcome: 'pay' },
+    });
 
     expect(res.statusCode).toBe(404);
     await app.close();

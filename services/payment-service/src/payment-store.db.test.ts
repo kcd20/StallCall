@@ -1,4 +1,4 @@
-import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from './db.js';
 import { createPrismaPaymentStore, type NewPayment, type PaymentStore } from './payment-store.js';
 import { createTestDb, emptyTables, hasTestDb } from './test-db.js';
@@ -92,5 +92,75 @@ describe.skipIf(!hasTestDb)('Prisma payment store (Postgres)', () => {
     expect(other).not.toBeNull();
     expect(await store.findActive(crypto.randomUUID())).toBeNull();
     expect(await store.get(crypto.randomUUID())).toBeNull();
+  });
+
+  describe('complete', () => {
+    it('records the result and saves its event to the outbox in one go', async () => {
+      const payment = await store.create(newPayment());
+
+      const paid = await store.complete(payment!.id, { status: 'SUCCEEDED' });
+
+      expect(paid).toMatchObject({ id: payment!.id, status: 'SUCCEEDED', failureReason: null });
+      const outbox = await db.outboxEvent.findMany();
+      expect(outbox).toHaveLength(1);
+      expect(outbox[0]).toMatchObject({ type: 'PaymentSucceeded', publishedAt: null, attempts: 0 });
+      // The saved event is the whole message, ready to send as-is.
+      expect(outbox[0]!.payload).toEqual({
+        type: 'PaymentSucceeded',
+        eventId: outbox[0]!.id,
+        occurredAt: paid!.updatedAt,
+        checkoutId: CHECKOUT,
+        paymentId: payment!.id,
+        amountCents: 2050,
+        currency: 'SGD',
+      });
+    });
+
+    it('records a decline with its reason', async () => {
+      const payment = await store.create(newPayment());
+
+      const declined = await store.complete(payment!.id, {
+        status: 'FAILED',
+        reason: 'Card declined',
+      });
+
+      expect(declined).toMatchObject({ status: 'FAILED', failureReason: 'Card declined' });
+      const [event] = await db.outboxEvent.findMany();
+      expect(event?.payload).toMatchObject({ type: 'PaymentFailed', reason: 'Card declined' });
+      // A declined payment no longer blocks a new attempt.
+      expect(await store.findActive(CHECKOUT)).toBeNull();
+    });
+
+    it('finishes a payment only once, even when asked twice at the same moment', async () => {
+      const payment = await store.create(newPayment());
+
+      const results = await Promise.all([
+        store.complete(payment!.id, { status: 'SUCCEEDED' }),
+        store.complete(payment!.id, { status: 'FAILED', reason: 'Card declined' }),
+      ]);
+
+      expect(results.filter((r) => r !== null)).toHaveLength(1);
+      expect(await db.outboxEvent.count()).toBe(1);
+    });
+
+    it('returns null for a payment that does not exist', async () => {
+      expect(await store.complete(crypto.randomUUID(), { status: 'SUCCEEDED' })).toBeNull();
+      expect(await db.outboxEvent.count()).toBe(0);
+    });
+
+    it('saves neither the result nor the event when saving the event fails', async () => {
+      const payment = await store.create(newPayment());
+      // An event with this id is already in the outbox, so inserting the new
+      // one fails part-way through the transaction.
+      const clash = crypto.randomUUID();
+      await db.outboxEvent.create({ data: { id: clash, type: 'PaymentSucceeded', payload: {} } });
+      const randomUUID = vi.spyOn(crypto, 'randomUUID').mockReturnValue(clash);
+
+      await expect(store.complete(payment!.id, { status: 'SUCCEEDED' })).rejects.toThrow();
+      randomUUID.mockRestore();
+
+      expect((await store.get(payment!.id))?.status).toBe('PENDING');
+      expect(await db.outboxEvent.count()).toBe(1);
+    });
   });
 });

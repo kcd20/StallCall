@@ -29,6 +29,14 @@ export const PaymentParamsSchema = z.object({
   id: z.uuid().describe('Payment id'),
 });
 
+// The mock provider's stand-in for a card form: the customer picks the outcome.
+export const MockResultBodySchema = z.object({
+  outcome: z.enum(['pay', 'decline']).describe('"pay" succeeds; "decline" fails as a card would'),
+});
+
+// The reason a declined mock payment gives, shown to the customer.
+export const MOCK_DECLINE_REASON = 'Card declined';
+
 // What payment-service needs from order-service's GET /checkouts/:id.
 export const OrderServiceCheckoutSchema = z.object({
   id: z.uuid(),
