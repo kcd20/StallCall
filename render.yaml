@@ -14,8 +14,11 @@
 # created when a service starts (see the Dockerfiles). Render tells each
 # service which port to listen on (PORT).
 #
-# A push to main deploys a service only once CI has passed, and only if it
-# touched that service, the shared package, or the dependencies.
+# Render doesn't deploy on its own (autoDeployTrigger: off): CI's deploy job
+# triggers each service's deploy hook once every check has passed on main,
+# with the exact commit that passed, and only for the services the push
+# changed (scripts/deploy-render.sh). Render's "after CI checks pass" mode
+# didn't fire reliably.
 
 services:
   - type: web
@@ -26,13 +29,7 @@ services:
     dockerfilePath: services/menu-service/Dockerfile
     dockerContext: .
     healthCheckPath: /health
-    autoDeployTrigger: checksPass
-    buildFilter:
-      paths:
-        - services/menu-service/**
-        - packages/shared/**
-        - package.json
-        - package-lock.json
+    autoDeployTrigger: 'off'
     envVars:
       - key: DATABASE_URL
         sync: false
@@ -47,13 +44,7 @@ services:
     dockerfilePath: services/order-service/Dockerfile
     dockerContext: .
     healthCheckPath: /health
-    autoDeployTrigger: checksPass
-    buildFilter:
-      paths:
-        - services/order-service/**
-        - packages/shared/**
-        - package.json
-        - package-lock.json
+    autoDeployTrigger: 'off'
     envVars:
       - key: DATABASE_URL
         sync: false
@@ -75,13 +66,7 @@ services:
     dockerfilePath: services/payment-service/Dockerfile
     dockerContext: .
     healthCheckPath: /health
-    autoDeployTrigger: checksPass
-    buildFilter:
-      paths:
-        - services/payment-service/**
-        - packages/shared/**
-        - package.json
-        - package-lock.json
+    autoDeployTrigger: 'off'
     envVars:
       - key: DATABASE_URL
         sync: false
@@ -107,13 +92,7 @@ services:
     dockerfilePath: services/notification-service/Dockerfile
     dockerContext: .
     healthCheckPath: /health
-    autoDeployTrigger: checksPass
-    buildFilter:
-      paths:
-        - services/notification-service/**
-        - packages/shared/**
-        - package.json
-        - package-lock.json
+    autoDeployTrigger: 'off'
     envVars:
       - key: RABBITMQ_URL
         sync: false

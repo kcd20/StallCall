@@ -209,3 +209,32 @@ jobs:
           # Reuse unchanged layers from earlier runs, one cache per service.
           cache-from: type=gha,scope=${{ matrix.service }}
           cache-to: type=gha,mode=max,scope=${{ matrix.service }}
+
+  # Deploys to Render once everything above has passed on main, and only the
+  # services this push changed. Render's own auto-deploy is off (render.yaml):
+  # its "after CI checks pass" mode didn't fire reliably. Each service's deploy
+  # hook is a secret URL (anyone with it can trigger a deploy), kept in the
+  # repo's Actions secrets RENDER_DEPLOY_HOOK_MENU, _ORDER, _PAYMENT and
+  # _NOTIFICATION.
+  deploy:
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    needs: [build-test, e2e, docker]
+    runs-on: ubuntu-latest
+    # One deploy at a time; a newer push's deploy replaces one still waiting.
+    concurrency:
+      group: render-deploy
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Deploy the changed services to Render
+        env:
+          BEFORE: ${{ github.event.before }}
+          SHA: ${{ github.sha }}
+          HOOK_MENU: ${{ secrets.RENDER_DEPLOY_HOOK_MENU }}
+          HOOK_ORDER: ${{ secrets.RENDER_DEPLOY_HOOK_ORDER }}
+          HOOK_PAYMENT: ${{ secrets.RENDER_DEPLOY_HOOK_PAYMENT }}
+          HOOK_NOTIFICATION: ${{ secrets.RENDER_DEPLOY_HOOK_NOTIFICATION }}
+        run: bash scripts/deploy-render.sh
