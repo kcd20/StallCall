@@ -1,8 +1,10 @@
 import type { OrderStatus } from '@stallcall/shared';
 import type { Order } from './api.ts';
 
-// How often the board asks order-service for news.
-// TODO(week 3): replace polling with live updates pushed from the server.
+// How often the board asks order-service for news. While the live stream is
+// connected, changes arrive the moment they happen, so polling is only a
+// safety net; while it is down, polling is how new orders arrive.
+export const LIVE_POLL_INTERVAL_MS = 30_000;
 export const POLL_INTERVAL_MS = 5000;
 
 // An order waiting or cooking this long is flagged as late.

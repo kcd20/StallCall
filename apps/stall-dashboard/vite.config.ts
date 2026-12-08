@@ -6,6 +6,7 @@ import { defineConfig } from 'vitest/config';
 // one origin, so there is no CORS to set up.
 //   /api/menu/stalls      → http://localhost:4001/stalls
 //   /api/order/orders/123 → http://localhost:4002/orders/123
+//   /api/live/streams/... → http://localhost:4004/streams/... (live updates)
 function proxyTo(prefix: string, target: string) {
   return {
     [prefix]: { target, rewrite: (path: string) => path.slice(prefix.length) },
@@ -20,6 +21,7 @@ export default defineConfig({
     proxy: {
       ...proxyTo('/api/menu', 'http://localhost:4001'),
       ...proxyTo('/api/order', 'http://localhost:4002'),
+      ...proxyTo('/api/live', 'http://localhost:4004'),
     },
   },
   test: {

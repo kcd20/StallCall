@@ -1,9 +1,10 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Order } from './api.ts';
 import { makeOrder, makeStall, STALL_ID } from './fixtures.ts';
-import { POLL_INTERVAL_MS } from './queue.ts';
-import { jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
+import { LIVE_POLL_INTERVAL_MS, POLL_INTERVAL_MS } from './queue.ts';
+import { FakeEventSource, jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
 
 const STALL_URL = `/api/menu/stalls/${STALL_ID}`;
 const ORDERS_URL = `/api/order/stalls/${STALL_ID}/orders`;
@@ -113,16 +114,6 @@ describe('Board', () => {
     );
   });
 
-  it('picks up new orders by asking again every few seconds', async () => {
-    serve([], [makeOrder({ orderNumber: 'A007' })]);
-    renderApp(BOARD);
-    await screen.findByText('No orders yet');
-
-    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
-
-    expect(await screen.findByRole('article', { name: 'Order A007' })).toBeInTheDocument();
-  });
-
   it('warns when updates stop, but keeps the last known orders on screen', async () => {
     mockFetch({
       [STALL_URL]: () => jsonResponse(makeStall()),
@@ -134,10 +125,100 @@ describe('Board', () => {
     renderApp(BOARD);
     await screen.findByRole('article', { name: 'Order A008' });
 
-    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(LIVE_POLL_INTERVAL_MS);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
     expect(screen.getByText('Offline')).toBeInTheDocument();
     expect(screen.getByRole('article', { name: 'Order A008' })).toBeInTheDocument();
   });
 });
+
+describe('Board live updates', () => {
+  it("listens to the stall's stream and shows Live once connected", async () => {
+    serve([]);
+    FakeEventSource.autoOpen = false;
+    renderApp(BOARD);
+    await screen.findByText('No orders yet');
+
+    expect(FakeEventSource.latest.url).toBe(`/api/live/streams/stalls/${STALL_ID}`);
+    expect(screen.getByText('Connecting…')).toBeInTheDocument();
+
+    act(() => FakeEventSource.latest.open());
+
+    expect(await screen.findByText('Live')).toBeInTheDocument();
+  });
+
+  it('shows a new order the moment the stream says something changed', async () => {
+    const fetch = serve([], [makeOrder({ orderNumber: 'A007' })]);
+    renderApp(BOARD);
+    await screen.findByText('Live');
+
+    act(() =>
+      FakeEventSource.latest.sendChange({ orderId: 'x', stallId: STALL_ID, status: 'RECEIVED' }),
+    );
+
+    // No waiting for a poll: the nudge fetches the orders straight away.
+    expect(await screen.findByRole('article', { name: 'Order A007' })).toBeInTheDocument();
+    expect(ordersFetches(fetch)).toBe(2);
+  });
+
+  it('only polls as a rare safety net while the stream is up', async () => {
+    const fetch = serve([], [makeOrder({ orderNumber: 'A007' })]);
+    renderApp(BOARD);
+    await screen.findByText('Live');
+
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    expect(ordersFetches(fetch)).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(LIVE_POLL_INTERVAL_MS - POLL_INTERVAL_MS);
+    expect(await screen.findByRole('article', { name: 'Order A007' })).toBeInTheDocument();
+  });
+
+  it('falls back to polling every few seconds while the stream is down', async () => {
+    serve([], [makeOrder({ orderNumber: 'A007' })]);
+    FakeEventSource.autoOpen = false;
+    renderApp(BOARD);
+    await screen.findByText('No orders yet');
+
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+
+    expect(await screen.findByRole('article', { name: 'Order A007' })).toBeInTheDocument();
+    // Orders still arrive, so no alarm: just not instant.
+    expect(screen.getByText('Connecting…')).toBeInTheDocument();
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+
+  it('catches up on reconnect with whatever changed while the stream was down', async () => {
+    const fetch = serve([], [makeOrder({ orderNumber: 'A007' })]);
+    renderApp(BOARD);
+    await screen.findByText('Live');
+
+    act(() => FakeEventSource.latest.fail());
+    expect(await screen.findByText('Connecting…')).toBeInTheDocument();
+    act(() => FakeEventSource.latest.open());
+
+    expect(await screen.findByRole('article', { name: 'Order A007' })).toBeInTheDocument();
+    expect(screen.getByText('Live')).toBeInTheDocument();
+    expect(ordersFetches(fetch)).toBe(2);
+  });
+
+  it('closes the stream when leaving the board', async () => {
+    mockFetch({
+      [STALL_URL]: () => jsonResponse(makeStall()),
+      [ORDERS_URL]: () => jsonResponse({ orders: [] }),
+      '/api/menu/stalls': () => jsonResponse({ stalls: [makeStall()] }),
+    });
+    renderApp(BOARD);
+    await screen.findByText('Live');
+    const stream = FakeEventSource.latest;
+
+    await userEvent.click(screen.getByRole('link', { name: 'Switch stall' }));
+
+    await screen.findByText('Which stall is this tablet for?');
+    expect(stream.closed).toBe(true);
+  });
+});
+
+function ordersFetches(fetch: ReturnType<typeof mockFetch>): number {
+  return fetch.mock.calls.filter(([url]) => String(url) === ORDERS_URL).length;
+}

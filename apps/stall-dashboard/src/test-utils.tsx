@@ -47,3 +47,58 @@ export function mockFetch(routes: Record<string, Responder | Responder[]>) {
   vi.stubGlobal('fetch', fetch);
   return fetch;
 }
+
+// Stands in for the browser's EventSource (jsdom has none). Each stream the
+// app opens is kept in `FakeEventSource.instances`. By default it connects
+// straight away, like a working notification-service; set `autoOpen` to
+// false first to start with the stream down.
+export class FakeEventSource extends EventTarget {
+  static instances: FakeEventSource[] = [];
+  static autoOpen = true;
+
+  static reset() {
+    FakeEventSource.instances = [];
+    FakeEventSource.autoOpen = true;
+  }
+
+  // The most recently opened stream.
+  static get latest(): FakeEventSource {
+    const source = FakeEventSource.instances.at(-1);
+    if (!source) throw new Error('No EventSource was opened');
+    return source;
+  }
+
+  onopen: ((event: Event) => void) | null = null;
+  onerror: ((event: Event) => void) | null = null;
+  closed = false;
+
+  readonly url: string;
+
+  constructor(url: string) {
+    super();
+    this.url = url;
+    FakeEventSource.instances.push(this);
+    if (FakeEventSource.autoOpen) queueMicrotask(() => this.open());
+  }
+
+  // The stream (re)connects.
+  open() {
+    if (!this.closed) this.onopen?.(new Event('open'));
+  }
+
+  // The stream drops; a real browser would then retry by itself.
+  fail() {
+    if (!this.closed) this.onerror?.(new Event('error'));
+  }
+
+  // notification-service sends an order-changed message.
+  sendChange(change: { orderId: string; stallId: string; status: string }) {
+    if (this.closed) return;
+    const data = JSON.stringify({ checkoutId: null, ...change });
+    this.dispatchEvent(new MessageEvent('order-changed', { data }));
+  }
+
+  close() {
+    this.closed = true;
+  }
+}

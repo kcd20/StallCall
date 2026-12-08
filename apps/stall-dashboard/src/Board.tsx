@@ -1,12 +1,13 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button } from '@stallcall/ui';
 import { useEffect, useState } from 'react';
 import { Link, useParams } from 'react-router';
-import { ApiError, fetchStall, fetchStallOrders, type Order } from './api.ts';
+import { ApiError, fetchStall, fetchStallOrders, stallStreamUrl, type Order } from './api.ts';
 import { Message } from './Message.tsx';
 import { OrderColumns } from './OrderColumns.tsx';
-import { POLL_INTERVAL_MS } from './queue.ts';
+import { LIVE_POLL_INTERVAL_MS, POLL_INTERVAL_MS } from './queue.ts';
 import { forgetStallId } from './saved-stall.ts';
+import { useLiveStream } from './useLiveStream.ts';
 import { useNow } from './useNow.ts';
 import styles from './Board.module.css';
 
@@ -14,11 +15,22 @@ import styles from './Board.module.css';
 export function Board() {
   const { stallId = '' } = useParams();
   const stall = useQuery({ queryKey: ['stall', stallId], queryFn: () => fetchStall(stallId) });
-  // Asked again every few seconds, so new orders appear on their own.
+
+  // notification-service nudges the board whenever one of this stall's orders
+  // changes; the board then fetches the orders again.
+  const queryClient = useQueryClient();
+  const refreshOrders = () => queryClient.invalidateQueries({ queryKey: ['orders', stallId] });
+  const streaming = useLiveStream(stallStreamUrl(stallId), {
+    onChange: refreshOrders,
+    onReconnect: refreshOrders,
+  });
+
   const orders = useQuery({
     queryKey: ['orders', stallId],
     queryFn: () => fetchStallOrders(stallId),
-    refetchInterval: POLL_INTERVAL_MS,
+    // Polling is the safety net: rare while the stream is up, frequent while
+    // it is down, so new orders still appear either way.
+    refetchInterval: streaming ? LIVE_POLL_INTERVAL_MS : POLL_INTERVAL_MS,
   });
   const now = useNow(30_000);
 
@@ -72,6 +84,9 @@ export function Board() {
   // A failed refresh after orders have arrived: keep showing the last known
   // orders, but say they may be out of date. Polling carries on.
   const offline = orders.isError;
+  // Live: changes appear instantly. Connecting: orders are up to date but
+  // arrive by polling (a few seconds late) until the stream is back.
+  const connection = offline ? 'offline' : streaming ? 'live' : 'connecting';
 
   return (
     <>
@@ -83,9 +98,9 @@ export function Board() {
           </p>
         </div>
         <div className={styles.status}>
-          <span className={styles.live} data-offline={offline}>
+          <span className={styles.live} data-state={connection}>
             <span className={styles.liveDot} aria-hidden="true" />
-            {offline ? 'Offline' : 'Live'}
+            {CONNECTION_LABEL[connection]}
           </span>
           <span className={styles.clock}>{formatClock(now)}</span>
           <Link to="/choose" className={styles.switch}>
@@ -118,6 +133,8 @@ export function Board() {
 }
 
 const NOTICE_MS = 6000;
+
+const CONNECTION_LABEL = { live: 'Live', connecting: 'Connecting…', offline: 'Offline' };
 
 // e.g. "12:18", in the tablet's own time zone.
 function formatClock(timestamp: number): string {

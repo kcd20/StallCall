@@ -60,12 +60,21 @@
   background: var(--color-ready);
 }
 
-.live[data-offline='true'] {
+.live[data-state='connecting'] {
+  background: var(--color-preparing-soft);
+  color: var(--color-preparing-ink);
+}
+
+.live[data-state='connecting'] .liveDot {
+  background: var(--color-preparing);
+}
+
+.live[data-state='offline'] {
   background: var(--color-sunk);
   color: var(--color-ink-muted);
 }
 
-.live[data-offline='true'] .liveDot {
+.live[data-state='offline'] .liveDot {
   background: var(--color-ink-muted);
 }
 
