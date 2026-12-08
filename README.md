@@ -1,1 +1,565 @@
 # StallCall
+
+[![CI](https://github.com/kcd20/StallCall/actions/workflows/ci.yml/badge.svg)](https://github.com/kcd20/StallCall/actions/workflows/ci.yml)
+
+Order ahead from Singapore hawker stalls and skip the queue. Customers order from several stalls
+in one go and pay once; each stall sees its own orders on a tablet and calls the customer when
+the food is ready.
+
+**Live demo:** [customer app](https://stallcall.kok-chengda.workers.dev) ·
+[stall dashboard](https://stallcall-stalls.kok-chengda.workers.dev/choose)
+
+> Payments are **mocked**: a test screen lets you choose "Pay" or "Decline", and no real money
+> moves. The services run on free hosting and sleep when idle, so the first visit can take up to
+> a minute ("Waking up the kitchen…").
+
+**Try it:** open the stall dashboard and pick _Ah Kow Hainanese Chicken Rice_. In the customer
+app, order a dish from that stall and pay. The order appears on the dashboard within a second;
+move it along with **Start → Mark ready**, and the customer's tracker updates live.
+
+## Highlights
+
+- **Four services, each owning its data.** One Postgres database, one schema per service, no
+  cross-schema foreign keys; services talk over REST and RabbitMQ events.
+- **Payments that can't get lost.** The payment result and its event are written in one
+  transaction (transactional outbox) and relayed to RabbitMQ; consumers are idempotent.
+- **Live updates** from RabbitMQ to the browser over Server-Sent Events, with polling as a
+  safety net.
+- **Unpaid checkouts expire** without racing payments: both paths lock the checkout row.
+- **Tested at every level**, about 490 tests: unit and component tests, store tests against real
+  Postgres, consumer and publisher tests against real RabbitMQ, and an end-to-end payment check
+  in CI.
+- **Deployed for free** with CI-gated deploys: GitHub Actions, Render, Neon, CloudAMQP and
+  Cloudflare.
+
+## Contents
+
+- [Architecture](#architecture)
+- [Domain model](#domain-model)
+- [Order lifecycle](#order-lifecycle)
+- [Key flows](#key-flows)
+- [Design decisions and trade-offs](#design-decisions-and-trade-offs)
+- [Testing](#testing)
+- [CI/CD and deployment](#cicd-and-deployment)
+- [Running it locally](#running-it-locally)
+- [Project layout](#project-layout)
+- [Known limitations and next steps](#known-limitations-and-next-steps)
+
+## Architecture
+
+```mermaid
+flowchart TB
+  subgraph Apps["Browser apps"]
+    CW["customer-web<br/>React, phone-first"]
+    SD["stall-dashboard<br/>React, tablet"]
+  end
+
+  subgraph Services["Services, talking over REST and RabbitMQ events"]
+    MENU["menu-service<br/>stalls, dishes"]
+    PAY["payment-service<br/>payments, outbox"]
+    ORDER["order-service<br/>checkouts, orders"]
+    NOTIFY["notification-service<br/>live updates"]
+    MQ{{"RabbitMQ<br/>stallcall.events"}}
+  end
+
+  subgraph Postgres["Postgres, one schema per service"]
+    MS[("menu")]
+    PS[("payments")]
+    OS[("orders")]
+  end
+
+  Apps -- "REST" --> MENU & PAY & ORDER
+  NOTIFY -. "Server-Sent Events" .-> Apps
+  PAY -- "REST: checkout total" --> ORDER
+  PAY -- "PaymentSucceeded, PaymentFailed" --> MQ
+  ORDER -- "OrderStatusChanged" --> MQ
+  MQ -- "PaymentSucceeded" --> ORDER
+  MQ -- "OrderStatusChanged" --> NOTIFY
+  MENU --> MS
+  PAY --> PS
+  ORDER --> OS
+```
+
+| Component              | Responsibility                                                  | Owns                                     |
+| ---------------------- | --------------------------------------------------------------- | ---------------------------------------- |
+| `apps/customer-web`    | Browse stalls, multi-stall cart, pay, track orders live         | cart and recent orders in `localStorage` |
+| `apps/stall-dashboard` | A stall's live board: New → Preparing → Ready → Collected       | the chosen stall in `localStorage`       |
+| `menu-service`         | Stalls, dishes, open or closed, dish photos                     | schema `menu`                            |
+| `order-service`        | Checkouts, orders and the order status state machine            | schema `orders`                          |
+| `payment-service`      | Payments behind a `PaymentProvider` interface, outbox relay     | schema `payments`                        |
+| `notification-service` | Turns `OrderStatusChanged` into Server-Sent Events for browsers | nothing (stateless)                      |
+| `packages/shared`      | Event schemas (Zod), shared types such as `OrderStatus`         |                                          |
+| `packages/ui`          | Shared React components and design tokens                       |                                          |
+
+- **Synchronous REST** where the caller needs an answer now: reading a menu, placing a checkout,
+  and payment-service asking order-service for a checkout's total.
+- **Asynchronous events** for everything that reacts to a change: a payment moving orders to the
+  kitchen, and status changes reaching open screens. Event payloads are Zod schemas in
+  `@stallcall/shared`, validated when published and when consumed.
+
+## Domain model
+
+Each service owns its own entities. References across services are ids only (dashed lines),
+never foreign keys, and an order item copies the dish's name and price when ordered, so later
+menu changes never alter an existing order.
+
+```mermaid
+classDiagram
+  direction LR
+
+  namespace menu_service {
+    class Stall {
+      +UUID id
+      +String name
+      +String stallNumber
+      +String hawkerCentre
+      +String cuisine
+      +Boolean isOpen
+      +Int avgPrepMinutes
+    }
+    class Dish {
+      +UUID id
+      +String name
+      +String description
+      +Int priceCents
+      +Boolean isAvailable
+      +String imageUrl
+    }
+  }
+
+  namespace order_service {
+    class Checkout {
+      +UUID id
+      +Int totalCents
+      +DateTime expiresAt
+      +DateTime expiredAt
+    }
+    class Order {
+      +UUID id
+      +String orderNumber
+      +UUID stallId
+      +String customerName
+      +OrderStatus status
+      +Int totalCents
+    }
+    class OrderItem {
+      +UUID dishId
+      +String dishName
+      +Int unitPriceCents
+      +Int quantity
+      +String notes
+    }
+    class OrderStatus {
+      <<enumeration>>
+      PENDING_PAYMENT
+      RECEIVED
+      PREPARING
+      READY
+      COLLECTED
+      CANCELLED
+    }
+  }
+
+  namespace payment_service {
+    class Payment {
+      +UUID id
+      +UUID checkoutId
+      +Int amountCents
+      +PaymentStatus status
+      +String failureReason
+      +DateTime expiresAt
+    }
+    class PaymentStatus {
+      <<enumeration>>
+      PENDING
+      SUCCEEDED
+      FAILED
+    }
+    class OutboxEvent {
+      +UUID id
+      +String type
+      +Json payload
+      +DateTime publishedAt
+      +Int attempts
+      +String lastError
+    }
+  }
+
+  Stall "1" *-- "many" Dish
+  Checkout "1" *-- "1..10" Order : one per stall
+  Order "1" *-- "1..20" OrderItem
+  Order --> OrderStatus
+  Payment --> PaymentStatus
+  Payment ..> Checkout : checkoutId
+  Order ..> Stall : stallId
+  OrderItem ..> Dish : dishId
+  Payment ..> OutboxEvent : result saved with its event
+```
+
+- **A checkout** is one customer paying once for orders at several stalls. Each stall gets its
+  own `Order`, so a stall's board only ever shows its own dishes.
+- **Money** is integer cents in SGD throughout. Totals are worked out by the server, never
+  taken from the browser.
+- **A checkout has at most one pending or succeeded payment**, enforced by a partial unique
+  index. A declined payment is `FAILED`, and paying again creates a new one.
+
+### payment-service internals
+
+The provider is behind an interface, so a real gateway can replace the mock without touching the
+routes, the outbox or the events.
+
+```mermaid
+classDiagram
+  direction LR
+
+  class PaymentProvider {
+    <<interface>>
+    +name: mock or stripe
+    +createPayment(checkoutId, amountCents, currency)
+    +handleWebhook(rawBody, headers)
+  }
+  class Routes {
+    +POST payments
+    +GET payments by id
+    +POST mock-result, mock only
+  }
+  class MockPaymentProvider
+  class StripePaymentProvider {
+    not implemented yet
+  }
+  class PaymentStore {
+    <<interface>>
+    +findActive(checkoutId)
+    +create(payment)
+    +complete(id, result)
+  }
+  class OrderClient {
+    <<interface>>
+    +getCheckout(id)
+  }
+  class OutboxRelay {
+    +start()
+    +nudge()
+    +stop()
+  }
+  class OutboxCleanup {
+    +start()
+    +stop()
+  }
+  class EventPublisher {
+    <<interface>>
+    +publish(event)
+  }
+
+  PaymentProvider <|.. MockPaymentProvider
+  PaymentProvider <|.. StripePaymentProvider
+  Routes --> PaymentProvider
+  Routes --> PaymentStore
+  Routes --> OrderClient : checkout total
+  Routes --> OutboxRelay : nudge after a payment finishes
+  OutboxRelay --> EventPublisher : RabbitMQ, with confirms
+  OutboxRelay ..> PaymentStore : reads unsent events
+  OutboxCleanup ..> PaymentStore : deletes old sent events
+```
+
+Every dependency is passed in (`buildApp({ store, orders, provider, outbox })`), so tests use
+in-memory fakes for the routes and the real Prisma store against Postgres for the store.
+
+## Order lifecycle
+
+order-service owns order status. Every change goes through one state machine
+(`order-status.ts`) and a compare-and-set update, so two tablets can't both move the same order.
+
+```mermaid
+stateDiagram-v2
+  direction LR
+  [*] --> PENDING_PAYMENT : checkout placed
+  PENDING_PAYMENT --> RECEIVED : PaymentSucceeded event (payment only)
+  PENDING_PAYMENT --> CANCELLED : not paid in time (expiry job)
+  RECEIVED --> PREPARING : stall taps Start
+  RECEIVED --> CANCELLED : stall cancels
+  PREPARING --> READY : Mark ready
+  READY --> COLLECTED : Collected
+  COLLECTED --> [*]
+  CANCELLED --> [*]
+```
+
+- **Only a payment can send an order to the kitchen.** The REST API refuses
+  `PENDING_PAYMENT → RECEIVED`, and the stall dashboard doesn't show unpaid orders at all.
+- **A refused move is a `409 Conflict`** with a readable reason, such as
+  "Cannot move an order from RECEIVED to READY; allowed next: PREPARING, CANCELLED".
+
+## Key flows
+
+### 1. Ordering and paying
+
+The customer places one checkout, then pays. The payment's result reaches the stalls through the
+outbox and RabbitMQ, and the open screens hear about it over Server-Sent Events.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  actor C as Customer
+  participant CW as customer-web
+  participant O as order-service
+  participant P as payment-service
+  participant DB as payments DB
+  participant MQ as RabbitMQ
+  participant N as notification-service
+  participant SD as stall-dashboard
+
+  C->>CW: Continue to payment
+  CW->>O: POST /checkouts (dishes per stall)
+  O-->>CW: 201 checkout, one PENDING_PAYMENT order per stall, expiresAt
+  CW->>P: POST /payments { checkoutId }
+  P->>O: GET /checkouts/:id
+  O-->>P: total, order statuses, expiresAt
+  P-->>CW: 201 payment PENDING (amount from order-service)
+  C->>CW: Pay
+  CW->>P: POST /payments/:id/mock-result { outcome: pay }
+  rect rgba(120, 160, 220, 0.15)
+    Note over P,DB: one transaction
+    P->>DB: payment SUCCEEDED
+    P->>DB: insert outbox event PaymentSucceeded
+  end
+  P-->>CW: 200 SUCCEEDED
+  P->>MQ: outbox relay publishes, waits for the broker's confirm
+  P->>DB: mark the event sent
+  MQ->>O: PaymentSucceeded (durable queue order-service.payments)
+  O->>O: lock checkout, move its PENDING_PAYMENT orders to RECEIVED
+  O->>MQ: OrderStatusChanged for each order
+  MQ->>N: OrderStatusChanged
+  N-->>CW: SSE "order-changed" on /streams/checkouts/:id
+  N-->>SD: SSE "order-changed" on /streams/stalls/:id
+  CW->>O: refetch checkout (now RECEIVED)
+  SD->>O: refetch the stall's orders (new order in New)
+```
+
+- **If RabbitMQ is down,** step 13 fails and the event waits in the outbox. The relay retries
+  every second, oldest first, and the customer still gets their answer at step 12.
+- **If order-service is down,** the event waits in its durable queue until it's back.
+- **Delivery is at least once.** order-service's update only touches orders still
+  `PENDING_PAYMENT`, so a duplicate event changes nothing and announces nothing.
+
+### 2. A stall moves an order along
+
+```mermaid
+sequenceDiagram
+  actor S as Stall owner
+  participant SD as stall-dashboard
+  participant O as order-service
+  participant MQ as RabbitMQ
+  participant N as notification-service
+  participant CW as customer-web
+
+  S->>SD: Mark ready
+  SD->>O: PATCH /orders/:id/status { status: READY }
+  O->>O: state machine check, then UPDATE ... WHERE status = PREPARING
+  alt someone else changed it first
+    O-->>SD: 409 Conflict
+    SD->>O: refetch, show a notice
+  else updated
+    O-->>SD: 200 order READY
+    O-)MQ: OrderStatusChanged (best effort)
+    MQ->>N: OrderStatusChanged
+    N-->>CW: SSE "order-changed"
+    CW->>O: refetch, then shows Ready, collect at the stall
+  end
+```
+
+Status announcements are best effort: if one is lost, the apps' polling (every 30 seconds while
+the stream is connected, 5 while it's down) still picks the change up. Payments use the outbox
+because a lost payment event would mean a paid order never reaching the stall.
+
+### 3. A checkout nobody pays for
+
+```mermaid
+sequenceDiagram
+  participant CW as customer-web
+  participant P as payment-service
+  participant O as order-service
+  participant Job as expiry job (order-service)
+  participant MQ as RabbitMQ
+
+  Note over CW,O: checkout placed at 12:00, expiresAt 12:15
+  CW->>P: POST /payments at 12:16
+  P-->>CW: 409 This checkout has expired
+  CW->>CW: "Too late to pay", Order again
+  Note over Job: every 15 s, cutoff = now - 5 min grace
+  Job->>O: lock overdue checkouts (FOR UPDATE SKIP LOCKED)
+  Job->>O: cancel their PENDING_PAYMENT orders, set expiredAt
+  Job->>MQ: OrderStatusChanged (CANCELLED) for each
+```
+
+- **The 5-minute grace period** gives a payment finished just before the deadline time for its
+  event to arrive, for example while RabbitMQ is briefly down.
+- **Paying and expiring both lock the checkout row,** so a checkout ends up either wholly paid or
+  wholly expired. A payment that still arrives after expiry is logged as needing a refund.
+
+## Design decisions and trade-offs
+
+Each decision has an Architecture Decision Record in [`docs/adr`](docs/adr) with the full
+reasoning.
+
+| Decision | Why | Trade-off |
+| --- | --- | --- |
+| **One database, one schema per service** ([ADR 0003](docs/adr/0003-database-per-service-schemas.md)) | Each service owns its data and migrations; one Postgres keeps hosting simple and free. | No cross-service joins or foreign keys: data is copied (dish name and price) or fetched by API. |
+| **REST for questions, events for reactions** ([ADR 0001](docs/adr/0001-event-driven-order-flow.md)) | Callers that need an answer get one now; services that react to a change aren't coupled to the one making it. | Eventual consistency, so the UI must cope with "paid, orders on their way". |
+| **Transactional outbox for payment events** ([ADR 0005](docs/adr/0005-paying-for-a-checkout.md)) | A payment's result and its event are saved together, so neither can exist without the other, and RabbitMQ being down only delays delivery. | A relay to run and an outbox to clean up (sent rows are deleted after 7 days). At-least-once delivery, so consumers must be idempotent. |
+| **Best-effort events for order status** ([ADR 0004](docs/adr/0004-live-updates-over-sse.md)) | A missed status nudge is harmless because the apps also poll. | Not every change is guaranteed to arrive live. |
+| **Server-Sent Events carrying a nudge, not data** ([ADR 0004](docs/adr/0004-live-updates-over-sse.md)) | One-way, plain HTTP, reconnects by itself; the app refetches from order-service, which stays the single source of truth. | An extra request per change. |
+| **Payments behind a provider interface, mocked** ([ADR 0002](docs/adr/0002-payment-provider-abstraction.md)) | Runs locally and in CI with no accounts or secrets; Stripe can be added behind the same interface. | The mock can't show real-world failures such as webhook retries. |
+| **The amount comes from order-service, never the browser** ([ADR 0005](docs/adr/0005-paying-for-a-checkout.md)) | A customer can't change what they're charged. | payment-service depends on order-service being up to start a payment. |
+| **Unpaid checkouts expire with a grace period** ([ADR 0006](docs/adr/0006-expiring-unpaid-checkouts.md)) | Abandoned orders clear themselves, without cancelling a payment that's still in flight. | Firm deadline: a slow customer has to order again. |
+| **Free-tier hosting with sleeping services** | A public demo at no cost. | Up to a minute's wait on the first visit; the apps wake all services at once and say so. |
+
+Smaller choices worth a look:
+
+- **Idempotent consumers:** order-service moves orders with one
+  `UPDATE … WHERE status = 'PENDING_PAYMENT' … RETURNING`, so a duplicate event moves nothing.
+- **Compare-and-set status changes:** `UPDATE … WHERE id = ? AND status = <the status read>`,
+  and a lost race is a `409`, not a silent overwrite.
+- **Dependency injection without a framework:** each service's `buildApp(deps)` takes its store,
+  clients and publisher, which makes the routes trivially testable.
+- **Contract checks at both ends:** events are validated against the shared Zod schemas when
+  published and when consumed; a message that doesn't fit is dropped and logged rather than
+  retried forever.
+
+## Testing
+
+```text
+                         ┌──────────────────┐
+                         │  End-to-end (CI) │  real services, Postgres and RabbitMQ:
+                         │                  │  decline, retry, pay, expiry, safety rules
+                    ┌────┴──────────────────┴────┐
+                    │  Postgres and RabbitMQ     │  Prisma stores against real Postgres;
+                    │  integration tests         │  publishers and consumers against real RabbitMQ
+               ┌────┴────────────────────────────┴────┐
+               │  Unit and component tests            │  routes with in-memory fakes, state machine,
+               │                                      │  React screens with Testing Library
+               └──────────────────────────────────────┘
+```
+
+- **About 490 tests**, run with Vitest; `npm test` runs them all.
+- **Database tests** (`*.db.test.ts`) run each service's real Prisma store against a throwaway
+  `*_test` database. That covers SQL, transactions, the partial unique index, row locks and
+  races (for example, paying and expiring the same checkout at the same moment, 50 times).
+- **RabbitMQ tests** (`*.rabbit.test.ts`) publish and consume real messages, including events
+  that wait in a durable queue while the consumer is down.
+- **End to end** ([`scripts/e2e-payment.mjs`](scripts/e2e-payment.mjs)): CI starts the real
+  services with a 15-second payment deadline and plays a customer: decline, retry, pay, check
+  that the orders reached the stalls and the live stream, and watch an abandoned checkout expire.
+- **The tests were checked against deliberate bugs.** For each behaviour, the code was broken on
+  purpose (for example, skipping the row lock, or not waiting for the grace period) to confirm a
+  test fails.
+
+## CI/CD and deployment
+
+```mermaid
+flowchart LR
+  PUSH["git push"] --> GHA
+
+  subgraph GHA["GitHub Actions"]
+    direction TB
+    BT["build-test<br/>format, lint, build,<br/>typecheck, tests + coverage"]
+    E2E["e2e<br/>real services + Postgres + RabbitMQ"]
+    DK["docker<br/>build each service image"]
+    DEP["deploy<br/>changed services only,<br/>exact commit that passed"]
+    BT & E2E & DK --> DEP
+  end
+
+  DEP -- deploy hooks --> RENDER
+  PUSH -- "builds on every push" --> CF
+
+  subgraph RENDER["Render, Singapore"]
+    S1["menu"] & S2["order"] & S3["payment"] & S4["notification"]
+  end
+  subgraph CF["Cloudflare Workers"]
+    A1["customer app"] & A2["stall dashboard"]
+  end
+
+  RENDER --- NEON[("Neon Postgres")]
+  RENDER --- AMQP{{"CloudAMQP RabbitMQ"}}
+```
+
+- **Every push** runs formatting, lint, build, typecheck, all tests with coverage, the
+  end-to-end check, and a Docker build of each service.
+- **Deploys happen only after all of that passes on `main`.** The last CI job calls Render's
+  deploy hook for each service the push changed, pinned to the exact commit that passed
+  ([`scripts/deploy-render.sh`](scripts/deploy-render.sh)). Render's own auto-deploy is off
+  ([`render.yaml`](render.yaml)).
+- **Each service creates its tables when it starts** (`prisma migrate deploy`), because free
+  hosting has no separate pre-deploy step.
+- **Secrets** (database and RabbitMQ addresses, deploy hooks) live only in Render's dashboard
+  and GitHub Actions secrets, never in the repo.
+- **Free-tier details:** services sleep after 15 minutes. The apps call every service's `/wake`
+  at once when they open. It's the same check as `/health`, which ad blockers' EasyPrivacy list
+  blocks for every `onrender.com` address.
+
+## Running it locally
+
+Prerequisites: Node 22+, npm and Docker.
+
+```sh
+npm install
+cp .env.example .env
+docker compose up -d                       # Postgres :5432, RabbitMQ :5672 (UI on :15672)
+
+npm run db:migrate -w @stallcall/menu-service
+npm run db:migrate -w @stallcall/order-service
+npm run db:migrate -w @stallcall/payment-service
+npm run db:seed -w @stallcall/menu-service  # 4 stalls, 16 dishes
+
+npm run dev                                 # every service and both apps
+```
+
+- Customer app: <http://localhost:5173>
+- Stall dashboard: <http://localhost:5174>
+- API docs (Swagger): <http://localhost:4001/docs> (menu), <http://localhost:4002/docs>
+  (orders), <http://localhost:4003/docs> (payments)
+
+Tests: `npm test`. The Postgres and RabbitMQ tests use `TEST_DATABASE_URL` and
+`TEST_RABBITMQ_URL` from `.env` and skip without them. End to end, against the running services:
+`node scripts/e2e-payment.mjs`.
+
+## Project layout
+
+```text
+apps/
+  customer-web/          React + Vite, phone-first: stalls, cart, pay, live trackers
+  stall-dashboard/       React + Vite: a stall's live board
+services/
+  menu-service/          Fastify + Prisma, schema "menu"
+  order-service/         Fastify + Prisma, schema "orders"; payment consumer, expiry job
+  payment-service/       Fastify + Prisma, schema "payments"; outbox relay and clean-up
+  notification-service/  Fastify; RabbitMQ consumer and Server-Sent Events
+packages/
+  shared/                event schemas (Zod) and shared types
+  ui/                    shared React components and design tokens
+docs/adr/                Architecture Decision Records
+scripts/                 end-to-end check, Render deploy, coverage summary
+render.yaml              the four services on Render
+```
+
+Each service with a database follows the same shape: `app.ts` (routes, built from injected dependencies),
+`*-store.ts` (the Prisma data access), `schemas.ts` (Zod request and response schemas, also used
+for the OpenAPI docs) and `index.ts` (configuration and wiring).
+
+**Tech stack:** TypeScript and npm workspaces on Node 22; React, Vite, TanStack Query and React
+Router; Fastify, Zod, Prisma and rabbitmq-client; PostgreSQL 16 and RabbitMQ; Vitest and Testing
+Library; ESLint and Prettier; GitHub Actions, Docker, Render, Neon, CloudAMQP and Cloudflare.
+
+## Known limitations and next steps
+
+- **No sign-in for stalls.** Anyone with the dashboard link can pick a stall and move its orders.
+  The next step is a PIN per stall, then proper accounts.
+- **Dish prices come from the browser** (`TODO(menu-check)`). order-service should look them up
+  in menu-service. Harmless while payments are mocked, but a real gap.
+- **No refunds.** A paid order that is later cancelled is only logged (`TODO(refund)`).
+- **Stripe isn't implemented.** The provider interface already has a `handleWebhook` method for
+  it; the webhook route and signature checks are still to do.
+- **One database user for all services.** Separate users per schema would enforce the ownership
+  rule in the database, not just by convention.
+- **The outbox relay assumes one instance** of payment-service. Several would occasionally send an
+  event twice (harmless, consumers deduplicate), but they would need `SKIP LOCKED` claims to share
+  the work.
