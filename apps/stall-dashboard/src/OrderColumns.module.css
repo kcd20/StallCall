@@ -88,6 +88,8 @@
 }
 
 .card {
+  /* Lets the top row size itself to the card (see the @container rule). */
+  container-type: inline-size;
   padding: 18px;
   display: flex;
   flex-direction: column;
@@ -105,8 +107,9 @@
 
 .cardTop {
   display: flex;
+  flex-wrap: wrap;
   align-items: flex-start;
-  gap: 12px;
+  gap: 6px 12px;
 }
 
 .number {
@@ -115,8 +118,9 @@
 }
 
 .who {
-  flex: 1;
-  min-width: 0;
+  /* Never narrower than the NEW tag; if the row runs out of room, the age
+     wraps onto a line of its own instead of overlapping. */
+  flex: 1 1 0;
   display: flex;
   flex-direction: column;
   align-items: flex-start;
@@ -138,12 +142,14 @@
 }
 
 .name {
+  overflow-wrap: break-word; /* breaks between words; only an overlong word is split */
   font-weight: 700;
   font-size: 16px;
   color: var(--color-ink-muted);
 }
 
 .age {
+  margin-left: auto;
   text-align: right;
   display: flex;
   flex-direction: column;
@@ -194,4 +200,70 @@
   margin-top: 3px;
   font: 800 17px/1.3 var(--font-body);
   color: var(--color-accent-ink);
+}
+
+/* A narrow card (columns on a smaller tablet, or a small phone): a slightly
+   smaller order number and age, so the top row still fits on one line. */
+@container (max-width: 300px) {
+  .number {
+    font-size: 38px;
+  }
+
+  .ageValue {
+    font-size: 19px;
+  }
+
+  .cardTop {
+    column-gap: 10px;
+  }
+}
+
+/* Narrower still (three columns on a 1024px tablet, or a 320px phone): a
+   little smaller again. */
+@container (max-width: 285px) {
+  .number {
+    font-size: 34px;
+  }
+
+  .ageValue {
+    font-size: 18px;
+  }
+
+  .cardTop {
+    column-gap: 8px;
+  }
+}
+
+/* Phone, or a tablet held upright (up to 1000px wide): the columns stack, New first (what needs doing now), each as wide as
+   the screen and only as tall as its orders. */
+@media (max-width: 1000px) {
+  .columns {
+    grid-template-columns: minmax(0, 1fr);
+    gap: 14px;
+  }
+
+  .column {
+    min-height: 0;
+    padding: 12px;
+    gap: 12px;
+  }
+
+  .columnHeader h2 {
+    font-size: 22px;
+  }
+
+  .count {
+    min-width: 40px;
+    height: 40px;
+    font-size: 20px;
+  }
+
+  .empty {
+    height: 64px;
+    font-size: 16px;
+  }
+
+  .number {
+    font-size: 38px;
+  }
 }

@@ -16,3 +16,10 @@ body {
   margin: 0 auto;
   padding: 24px 28px 32px;
 }
+
+/* Phone, or a tablet held upright (up to 1000px wide): less padding around the board. */
+@media (max-width: 1000px) {
+  .page {
+    padding: 16px 16px 24px;
+  }
+}

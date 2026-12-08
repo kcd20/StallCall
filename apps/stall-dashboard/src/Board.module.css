@@ -139,3 +139,61 @@
   margin: 0;
   padding: 0;
 }
+
+/* Phone, or a tablet held upright (up to 1000px wide): the stall's name gets a line of its own, with the connection badge,
+   clock and "Switch stall" on the line below. */
+@media (max-width: 1000px) {
+  .header {
+    flex-wrap: wrap;
+    gap: 12px;
+    margin: -16px -16px 14px;
+    padding: 14px 16px;
+  }
+
+  .stall {
+    flex: 1 1 100%;
+  }
+
+  .stall h1 {
+    font-size: 22px;
+  }
+
+  .stall p {
+    font-size: 14px;
+  }
+
+  .status {
+    flex: 1 1 100%;
+    gap: 10px;
+  }
+
+  .live,
+  .switch {
+    height: 40px;
+    font-size: 15px;
+  }
+
+  .clock {
+    font-size: 22px;
+  }
+
+  .switch {
+    margin-left: auto;
+  }
+
+  .banner {
+    margin: -14px -16px 14px;
+    padding: 12px 16px;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    font-size: 15px;
+  }
+
+  .banner strong {
+    font-size: 17px;
+  }
+
+  .banner span {
+    margin-left: 0;
+  }
+}
