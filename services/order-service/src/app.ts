@@ -8,7 +8,7 @@ import {
   type FastifyPluginAsyncZod,
 } from 'fastify-type-provider-zod';
 import type { OrderStatusChanged } from '@stallcall/shared';
-import { orderStatusChanged, type EventPublisher } from './events.js';
+import { announce as announceEvents, orderStatusChanged, type EventPublisher } from './events.js';
 import { checkTransition } from './order-status.js';
 import type { OrderStore } from './order-store.js';
 import { calculateTotalCents } from './pricing.js';
@@ -59,20 +59,8 @@ export function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
 }
 
 function routes({ store, events }: AppDeps): FastifyPluginAsyncZod {
-  // Tells other services about saved changes, without making the customer or
-  // stall wait for RabbitMQ. Best effort: if a publish fails it is logged and
-  // the change stays saved; the apps' polling still picks it up.
-  // TODO(payment): payments will need guaranteed delivery (an outbox table).
-  function announce(log: FastifyBaseLogger, changes: OrderStatusChanged[]) {
-    for (const event of changes) {
-      events.publish(event).catch((err: unknown) => {
-        log.error(
-          { err, eventId: event.eventId, orderId: event.orderId },
-          'Failed to publish event',
-        );
-      });
-    }
-  }
+  const announce = (log: FastifyBaseLogger, changes: OrderStatusChanged[]) =>
+    announceEvents(events, log, changes);
 
   return async (app) => {
     app.get(
@@ -131,7 +119,9 @@ function routes({ store, events }: AppDeps): FastifyPluginAsyncZod {
           request.log,
           checkout.orders.map((order) => orderStatusChanged(order, null)),
         );
-        // TODO(payment): payment-service charges checkout.totalCents once.
+        // The customer now pays checkout.totalCents once, through
+        // payment-service; its PaymentSucceeded event moves these orders on
+        // (see payment-consumer.ts).
 
         return reply.code(201).send(checkout);
       },

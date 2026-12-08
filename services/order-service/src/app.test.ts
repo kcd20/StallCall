@@ -54,6 +54,14 @@ function fakeStore(): OrderStore {
       order.status = to;
       return { ...order };
     },
+    markCheckoutPaid: async (checkoutId) => {
+      if (!checkouts.some((c) => c.id === checkoutId)) return null;
+      const moved = orders.filter(
+        (o) => o.checkoutId === checkoutId && o.status === 'PENDING_PAYMENT',
+      );
+      for (const order of moved) order.status = 'RECEIVED';
+      return moved.map((order) => ({ ...order }));
+    },
   };
 }
 

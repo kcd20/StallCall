@@ -3,6 +3,7 @@ import { buildApp } from './app.js';
 import { createDb } from './db.js';
 import { createRabbitPublisher } from './events.js';
 import { createPrismaOrderStore } from './order-store.js';
+import { createPaymentConsumer } from './payment-consumer.js';
 
 const env = z
   .object({
@@ -18,10 +19,19 @@ const db = createDb(env.DATABASE_URL);
 const events = createRabbitPublisher(env.RABBITMQ_URL, (err) =>
   app.log.error({ err }, 'RabbitMQ connection error'),
 );
-const app = buildApp({ store: createPrismaOrderStore(db), events }, { logger: true });
+const store = createPrismaOrderStore(db);
+const app = buildApp({ store, events }, { logger: true });
+// Moves a checkout's orders on when its payment succeeds.
+const payments = createPaymentConsumer(env.RABBITMQ_URL, {
+  store,
+  events,
+  log: app.log.child({ component: 'payment-consumer' }),
+});
 
-// Close the database and RabbitMQ connections when the server shuts down.
+// Stop taking payment events first (unfinished ones go back to the queue),
+// then close the connections.
 app.addHook('onClose', async () => {
+  await payments.close();
   await events.close();
   await db.$disconnect();
 });

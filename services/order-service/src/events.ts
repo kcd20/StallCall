@@ -4,6 +4,7 @@ import {
   type OrderStatus,
   type OrderStatusChanged,
 } from '@stallcall/shared';
+import type { FastifyBaseLogger } from 'fastify';
 import { Connection } from 'rabbitmq-client';
 import type { Order } from './schemas.js';
 
@@ -30,6 +31,22 @@ export function orderStatusChanged(
     previousStatus,
     newStatus: order.status,
   };
+}
+
+// Tells other services about saved changes, without making anyone wait for
+// RabbitMQ. Best effort: if a publish fails it is logged and the change stays
+// saved; the apps' polling still picks it up. (Payments, which must not be
+// lost, go through payment-service's outbox instead.)
+export function announce(
+  events: EventPublisher,
+  log: Pick<FastifyBaseLogger, 'error'>,
+  changes: OrderStatusChanged[],
+): void {
+  for (const event of changes) {
+    events.publish(event).catch((err: unknown) => {
+      log.error({ err, eventId: event.eventId, orderId: event.orderId }, 'Failed to publish event');
+    });
+  }
 }
 
 export interface RabbitPublisher extends EventPublisher {

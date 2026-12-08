@@ -171,4 +171,71 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
       expect(await store.updateStatus(crypto.randomUUID(), 'RECEIVED', 'PREPARING')).toBeNull();
     });
   });
+
+  describe('markCheckoutPaid', () => {
+    function checkout() {
+      return store.createCheckout({
+        customerName: 'Mei Ling',
+        totalCents: 900,
+        orders: [
+          { stallId: STALL, items: [item('Chicken Rice')], totalCents: 450 },
+          { stallId: OTHER_STALL, items: [item('Laksa')], totalCents: 450 },
+        ],
+      });
+    }
+
+    it("moves the checkout's unpaid orders to RECEIVED and returns them", async () => {
+      const paid = await checkout();
+      const other = await checkout();
+
+      const moved = await store.markCheckoutPaid(paid.id);
+
+      expect(moved?.map((o) => [o.id, o.status])).toEqual(
+        paid.orders.map((o) => [o.id, 'RECEIVED']),
+      );
+      // Whole orders, items and all, ready to announce.
+      expect(moved?.[0]?.items).toHaveLength(1);
+      // Another customer's checkout is untouched.
+      const untouched = await store.getCheckout(other.id);
+      expect(untouched?.orders.map((o) => o.status)).toEqual([
+        'PENDING_PAYMENT',
+        'PENDING_PAYMENT',
+      ]);
+    });
+
+    it('changes nothing the second time (a duplicate event)', async () => {
+      const paid = await checkout();
+      await store.markCheckoutPaid(paid.id);
+      await store.updateStatus(paid.orders[0]!.id, 'RECEIVED', 'PREPARING');
+
+      expect(await store.markCheckoutPaid(paid.id)).toEqual([]);
+      // The stall's progress isn't undone.
+      expect((await store.getOrder(paid.orders[0]!.id))?.status).toBe('PREPARING');
+    });
+
+    it('moves each order once when the same payment is handled twice at once', async () => {
+      const paid = await checkout();
+
+      const results = await Promise.all([
+        store.markCheckoutPaid(paid.id),
+        store.markCheckoutPaid(paid.id),
+      ]);
+
+      expect(results.flatMap((moved) => moved ?? [])).toHaveLength(2);
+    });
+
+    it('leaves an order that is no longer awaiting payment alone', async () => {
+      const paid = await checkout();
+      await store.updateStatus(paid.orders[1]!.id, 'PENDING_PAYMENT', 'CANCELLED');
+
+      const moved = await store.markCheckoutPaid(paid.id);
+
+      expect(moved?.map((o) => o.id)).toEqual([paid.orders[0]!.id]);
+      expect((await store.getOrder(paid.orders[1]!.id))?.status).toBe('CANCELLED');
+    });
+
+    it('returns null for a checkout that does not exist', async () => {
+      expect(await store.markCheckoutPaid(crypto.randomUUID())).toBeNull();
+    });
+  });
 });

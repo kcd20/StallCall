@@ -32,6 +32,10 @@ export interface OrderStore {
   // Changes the status only if it is still `from`. Returns null when it
   // isn't (someone else changed it first) or the order doesn't exist.
   updateStatus(id: string, from: OrderStatus, to: OrderStatus): Promise<Order | null>;
+  // The checkout was paid: moves its orders that are still PENDING_PAYMENT to
+  // RECEIVED and returns just those. Empty when there were none (e.g. the same
+  // payment was already handled); null when no checkout has this id.
+  markCheckoutPaid(checkoutId: string): Promise<Order[] | null>;
 }
 
 const orderFields = {
@@ -163,6 +167,27 @@ export function createPrismaOrderStore(db: Db): OrderStore {
         }
         throw err;
       }
+    },
+
+    async markCheckoutPaid(checkoutId) {
+      // One UPDATE … WHERE status = 'PENDING_PAYMENT' … RETURNING. If the same
+      // payment is handled twice at once, Postgres lets only one of them change
+      // each row, so each order is moved (and announced) once.
+      const moved = await db.order.updateManyAndReturn({
+        where: { checkoutId, status: 'PENDING_PAYMENT' },
+        data: { status: 'RECEIVED' },
+        select: { id: true },
+      });
+      if (moved.length === 0) {
+        const exists = await db.checkout.count({ where: { id: checkoutId } });
+        return exists ? [] : null;
+      }
+      const rows = await db.order.findMany({
+        where: { id: { in: moved.map((o) => o.id) } },
+        select: orderFields,
+        orderBy: { orderNumber: 'asc' },
+      });
+      return rows.map(toApi);
     },
   };
 }
