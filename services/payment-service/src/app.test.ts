@@ -1,16 +1,239 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import type { OrderStatus } from '@stallcall/shared';
+import { describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
+import { OrderServiceError, type OrderClient } from './order-client.js';
+import type { NewPayment, PaymentStore } from './payment-store.js';
 import { getPaymentProvider } from './providers/index.js';
+import type { OrderServiceCheckout, Payment, PaymentStatus } from './schemas.js';
+
+const CHECKOUT = '22222222-2222-4222-8222-222222222222';
+
+// An in-memory stand-in for Postgres, with the same "one active payment per
+// checkout" rule as the real index.
+function fakeStore() {
+  const payments: Payment[] = [];
+  const isActive = (p: Payment) => p.status === 'PENDING' || p.status === 'SUCCEEDED';
+
+  const store: PaymentStore & { setStatus(id: string, status: PaymentStatus): void } = {
+    findActive: async (checkoutId) =>
+      payments.find((p) => p.checkoutId === checkoutId && isActive(p)) ?? null,
+    create: async ({ providerPaymentId: _, ...payment }: NewPayment) => {
+      if (payments.some((p) => p.checkoutId === payment.checkoutId && isActive(p))) return null;
+      const now = new Date().toISOString();
+      const created: Payment = {
+        ...payment,
+        id: crypto.randomUUID(),
+        currency: 'SGD',
+        status: 'PENDING',
+        failureReason: null,
+        createdAt: now,
+        updatedAt: now,
+      };
+      payments.push(created);
+      return created;
+    },
+    get: async (id) => payments.find((p) => p.id === id) ?? null,
+    setStatus(id, status) {
+      payments.find((p) => p.id === id)!.status = status;
+    },
+  };
+  return store;
+}
+
+// order-service's answer for CHECKOUT: S$20.50 over two stalls, unpaid.
+function fakeOrders(statuses: OrderStatus[] = ['PENDING_PAYMENT', 'PENDING_PAYMENT']): OrderClient {
+  const checkout: OrderServiceCheckout = {
+    id: CHECKOUT,
+    totalCents: 2050,
+    orders: statuses.map((status) => ({ status })),
+  };
+  return { getCheckout: async (id) => (id === CHECKOUT ? checkout : null) };
+}
+
+function setup(deps: { store?: PaymentStore; orders?: OrderClient } = {}) {
+  const store = deps.store ?? fakeStore();
+  const app = buildApp({
+    store,
+    orders: deps.orders ?? fakeOrders(),
+    provider: getPaymentProvider('mock'),
+  });
+  const pay = (payload: object = { checkoutId: CHECKOUT }) =>
+    app.inject({ method: 'POST', url: '/payments', payload });
+  return { app, store, pay };
+}
 
 describe('GET /health', () => {
-  const app = buildApp();
-  afterAll(() => app.close());
-
   it('returns ok with the service name', async () => {
+    const { app } = setup();
     const res = await app.inject({ method: 'GET', url: '/health' });
 
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ status: 'ok', service: 'payment-service' });
+    await app.close();
+  });
+});
+
+describe('POST /payments', () => {
+  it("creates a pending payment for the checkout's total from order-service", async () => {
+    const { app, pay } = setup();
+
+    const res = await pay();
+
+    expect(res.statusCode).toBe(201);
+    expect(res.json()).toMatchObject({
+      checkoutId: CHECKOUT,
+      provider: 'mock',
+      amountCents: 2050,
+      currency: 'SGD',
+      status: 'PENDING',
+      failureReason: null,
+    });
+    await app.close();
+  });
+
+  it('ignores any amount the browser sends', async () => {
+    const { app, pay } = setup();
+
+    const res = await pay({ checkoutId: CHECKOUT, amountCents: 1 });
+
+    expect(res.json().amountCents).toBe(2050);
+    await app.close();
+  });
+
+  it('returns the same payment when asked twice (a double tap or a second tab)', async () => {
+    const { app, pay } = setup();
+    const first = (await pay()).json() as Payment;
+
+    const again = await pay();
+
+    expect(again.statusCode).toBe(200);
+    expect(again.json().id).toBe(first.id);
+    await app.close();
+  });
+
+  it('returns the other payment when one was created at the same moment', async () => {
+    const real = fakeStore();
+    // Our check finds nothing, but by the time we insert, another request has.
+    let checked = false;
+    const racing: PaymentStore = {
+      ...real,
+      findActive: async (id) => (checked ? real.findActive(id) : ((checked = true), null)),
+    };
+    const winner = await real.create({
+      checkoutId: CHECKOUT,
+      provider: 'mock',
+      providerPaymentId: 'mock_winner',
+      amountCents: 2050,
+    });
+    const { app, pay } = setup({ store: racing });
+
+    const res = await pay();
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json().id).toBe(winner!.id);
+    await app.close();
+  });
+
+  it('refuses to charge a checkout that is already paid', async () => {
+    const { app, store, pay } = setup();
+    const payment = (await pay()).json() as Payment;
+    (store as ReturnType<typeof fakeStore>).setStatus(payment.id, 'SUCCEEDED');
+
+    const res = await pay();
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toBe('This checkout is already paid');
+    await app.close();
+  });
+
+  it('starts a new payment after a declined one', async () => {
+    const { app, store, pay } = setup();
+    const declined = (await pay()).json() as Payment;
+    (store as ReturnType<typeof fakeStore>).setStatus(declined.id, 'FAILED');
+
+    const retry = await pay();
+
+    expect(retry.statusCode).toBe(201);
+    expect(retry.json().id).not.toBe(declined.id);
+    await app.close();
+  });
+
+  it('refuses when an order in the checkout is no longer awaiting payment', async () => {
+    const { app, pay } = setup({ orders: fakeOrders(['PENDING_PAYMENT', 'CANCELLED']) });
+
+    const res = await pay();
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toBe('These orders can no longer be paid for');
+    await app.close();
+  });
+
+  it('returns 404 for a checkout order-service does not know', async () => {
+    const { app, pay } = setup();
+
+    const res = await pay({ checkoutId: crypto.randomUUID() });
+
+    expect(res.statusCode).toBe(404);
+    expect(res.json().message).toBe('Checkout not found');
+    await app.close();
+  });
+
+  it('returns 400 for a checkout id that is not a UUID', async () => {
+    const { app, pay } = setup();
+
+    expect((await pay({ checkoutId: 'abc' })).statusCode).toBe(400);
+    expect((await pay({})).statusCode).toBe(400);
+    await app.close();
+  });
+
+  it('returns 503 when order-service cannot be reached', async () => {
+    const { app, pay } = setup({
+      orders: {
+        getCheckout: () => Promise.reject(new OrderServiceError("Couldn't reach order-service")),
+      },
+    });
+
+    const res = await pay();
+
+    expect(res.statusCode).toBe(503);
+    expect(res.json().message).toMatch(/try again shortly/);
+    await app.close();
+  });
+});
+
+describe('GET /payments/:id', () => {
+  it('returns the payment', async () => {
+    const { app, pay } = setup();
+    const payment = (await pay()).json() as Payment;
+
+    const res = await app.inject({ method: 'GET', url: `/payments/${payment.id}` });
+
+    expect(res.statusCode).toBe(200);
+    expect(res.json()).toEqual(payment);
+    await app.close();
+  });
+
+  it('returns 404 for an unknown payment', async () => {
+    const { app } = setup();
+
+    const res = await app.inject({ method: 'GET', url: `/payments/${crypto.randomUUID()}` });
+
+    expect(res.statusCode).toBe(404);
+    await app.close();
+  });
+});
+
+describe('API docs', () => {
+  it('lists the payment routes', async () => {
+    const { app } = setup();
+    await app.ready();
+
+    const res = await app.inject({ method: 'GET', url: '/docs/json' });
+
+    expect(Object.keys(res.json().paths)).toEqual(
+      expect.arrayContaining(['/payments', '/payments/{id}']),
+    );
+    await app.close();
   });
 });
 
@@ -23,7 +246,7 @@ describe('getPaymentProvider', () => {
     const stripe = getPaymentProvider('stripe');
     expect(stripe.name).toBe('stripe');
     await expect(
-      stripe.createPayment({ orderId: 'o1', amountCents: 500, currency: 'SGD' }),
+      stripe.createPayment({ checkoutId: 'c1', amountCents: 500, currency: 'SGD' }),
     ).rejects.toThrow('not implemented');
   });
 

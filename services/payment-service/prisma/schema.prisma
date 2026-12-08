@@ -1,0 +1,47 @@
+// payment-service database schema.
+// All tables live in the Postgres schema "payments", which only this service may touch.
+
+generator client {
+  provider = "prisma-client"
+  output   = "../src/generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+  schemas  = ["payments"]
+}
+
+enum PaymentStatus {
+  PENDING // created; waiting for the customer to pay
+  SUCCEEDED
+  FAILED // declined; the customer may start a new payment
+
+  @@schema("payments")
+}
+
+// One attempt to pay for a checkout. A checkout can have several failed
+// attempts, but at most one that is pending or succeeded (a hand-written
+// index in the init migration enforces that).
+model Payment {
+  id                String        @id @default(uuid()) @db.Uuid
+  // A checkout in order-service. No foreign key: that table lives in another
+  // service's schema.
+  checkoutId        String        @map("checkout_id") @db.Uuid
+  // Which PaymentProvider handled it, e.g. "mock" or "stripe".
+  provider          String
+  // The provider's own id for this payment, e.g. "mock_…" or a Stripe id.
+  providerPaymentId String        @unique @map("provider_payment_id")
+  // The checkout's total when the payment was created, from order-service,
+  // never from the browser. SGD, integer cents.
+  amountCents       Int           @map("amount_cents")
+  currency          String        @default("SGD")
+  status            PaymentStatus @default(PENDING)
+  // Why it failed, shown to the customer, e.g. "Card declined".
+  failureReason     String?       @map("failure_reason")
+  createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([checkoutId])
+  @@map("payments")
+  @@schema("payments")
+}

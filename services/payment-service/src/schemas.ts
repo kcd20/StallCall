@@ -1,0 +1,53 @@
+import { ORDER_STATUSES } from '@stallcall/shared';
+import { z } from 'zod';
+
+// Each schema is used three ways: Fastify validates requests and responses
+// with it, Swagger turns it into API docs, and z.infer turns it into a
+// TypeScript type.
+
+export const PaymentStatusSchema = z.enum(['PENDING', 'SUCCEEDED', 'FAILED']);
+
+export const PaymentSchema = z.object({
+  id: z.uuid(),
+  checkoutId: z.uuid(),
+  provider: z.string().describe('Which payment provider handles it, e.g. "mock"'),
+  amountCents: z.int().positive().describe("The checkout's total, SGD in integer cents"),
+  currency: z.literal('SGD'),
+  status: PaymentStatusSchema,
+  failureReason: z.string().nullable().describe('Why it failed, e.g. "Card declined"'),
+  createdAt: z.iso.datetime(),
+  updatedAt: z.iso.datetime(),
+});
+
+// Only the checkout: the amount always comes from order-service, never from
+// the browser.
+export const CreatePaymentBodySchema = z.object({
+  checkoutId: z.uuid().describe('The checkout to pay for'),
+});
+
+export const PaymentParamsSchema = z.object({
+  id: z.uuid().describe('Payment id'),
+});
+
+// What payment-service needs from order-service's GET /checkouts/:id.
+export const OrderServiceCheckoutSchema = z.object({
+  id: z.uuid(),
+  totalCents: z.int().positive(),
+  orders: z.array(z.object({ status: z.enum(ORDER_STATUSES) })).min(1),
+});
+
+// Same shape as Fastify's built-in errors, so clients see one error format.
+export const ErrorSchema = z.object({
+  statusCode: z.int(),
+  error: z.string(),
+  message: z.string(),
+});
+
+export const HealthSchema = z.object({
+  status: z.literal('ok'),
+  service: z.string(),
+});
+
+export type Payment = z.infer<typeof PaymentSchema>;
+export type PaymentStatus = z.infer<typeof PaymentStatusSchema>;
+export type OrderServiceCheckout = z.infer<typeof OrderServiceCheckoutSchema>;

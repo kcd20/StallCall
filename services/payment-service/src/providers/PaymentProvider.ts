@@ -3,7 +3,8 @@ import type { PaymentFailed, PaymentSucceeded } from '@stallcall/shared';
 export type PaymentProviderName = 'mock' | 'stripe';
 
 export interface CreatePaymentInput {
-  orderId: string;
+  /** The checkout being paid for: one payment covers every stall's order in it. */
+  checkoutId: string;
   amountCents: number;
   currency: 'SGD';
 }
