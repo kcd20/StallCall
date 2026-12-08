@@ -1,23 +1,49 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { Button, StatusPill } from '@stallcall/ui';
 import { Link, useParams } from 'react-router';
-import { ApiError, fetchCheckout, fetchStalls, type Order, type Stall } from './api.ts';
+import {
+  ApiError,
+  checkoutStreamUrl,
+  fetchCheckout,
+  fetchStalls,
+  type Checkout,
+  type Order,
+  type Stall,
+} from './api.ts';
 import { BackLink } from './BackLink.tsx';
 import { Message } from './Message.tsx';
 import { formatPrice } from './money.ts';
 import { OfflineBanner } from './OfflineBanner.tsx';
 import { checkoutPollInterval, isFinal } from './order-progress.ts';
+import { useLiveStream } from './useLiveStream.ts';
 import styles from './CheckoutTracker.module.css';
 
 // Follows every stall's order from one checkout, at /checkouts/:checkoutId.
-// Asks order-service again every few seconds until all of them are final.
+// notification-service says when one of them changes; polling is the safety
+// net. Both stop once every order is collected or cancelled.
 export function CheckoutTracker() {
   const { checkoutId = '' } = useParams();
+  const queryKey = ['checkout', checkoutId];
+
+  // Listen for changes until every order is final. The latest checkout comes
+  // from the query cache, since the query below needs `streaming` to pick its pace.
+  const queryClient = useQueryClient();
+  const refresh = () => queryClient.invalidateQueries({ queryKey });
+  const latest = queryClient.getQueryData<Checkout>(queryKey);
+  const finished = latest?.orders.every((order) => isFinal(order.status)) ?? false;
+  const streaming = useLiveStream(finished ? null : checkoutStreamUrl(checkoutId), {
+    onChange: refresh,
+    onReconnect: refresh,
+  });
+
   const checkout = useQuery({
-    queryKey: ['checkout', checkoutId],
+    queryKey,
     queryFn: () => fetchCheckout(checkoutId),
     refetchInterval: (query) =>
-      checkoutPollInterval(query.state.data?.orders.map((order) => order.status)),
+      checkoutPollInterval(
+        query.state.data?.orders.map((order) => order.status),
+        streaming,
+      ),
   });
   // Stall names and numbers, usually cached from the stall list already.
   const stalls = useQuery({ queryKey: ['stalls'], queryFn: fetchStalls });

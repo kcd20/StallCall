@@ -2,9 +2,19 @@ import type { OrderStatus } from '@stallcall/shared';
 
 // Calls to the backend services. In development these go through the Vite
 // proxy (see vite.config.ts); a deployed build can point at the real services
-// with VITE_MENU_API_URL and VITE_ORDER_API_URL.
+// with VITE_MENU_API_URL, VITE_ORDER_API_URL and VITE_LIVE_API_URL.
 const MENU_API: string = import.meta.env.VITE_MENU_API_URL ?? '/api/menu';
 const ORDER_API: string = import.meta.env.VITE_ORDER_API_URL ?? '/api/order';
+const LIVE_API: string = import.meta.env.VITE_LIVE_API_URL ?? '/api/live';
+
+// notification-service's streams of changes to a checkout's or an order's status.
+export function checkoutStreamUrl(checkoutId: string): string {
+  return `${LIVE_API}/streams/checkouts/${encodeURIComponent(checkoutId)}`;
+}
+
+export function orderStreamUrl(orderId: string): string {
+  return `${LIVE_API}/streams/orders/${encodeURIComponent(orderId)}`;
+}
 
 // These match the schemas in menu-service and order-service (src/schemas.ts).
 // TODO(shared types): import them from @stallcall/shared instead of copying.

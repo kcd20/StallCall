@@ -1,8 +1,8 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { makeOrder, makeStall, ORDER_ID, STALL_ID } from './fixtures.ts';
-import { POLL_INTERVAL_MS } from './order-progress.ts';
-import { jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
+import { LIVE_POLL_INTERVAL_MS, POLL_INTERVAL_MS } from './order-progress.ts';
+import { FakeEventSource, jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
 
 const STALL_URL = `/api/menu/stalls/${STALL_ID}`;
 const ORDER_URL = `/api/order/orders/${ORDER_ID}`;
@@ -60,8 +60,57 @@ describe('OrderTracker', () => {
     ).toEqual(['Received (done)', 'Preparing (now)', 'Ready']);
   });
 
-  it('picks up status changes by asking again every few seconds', async () => {
+  it('shows a status change the moment the stream says so', async () => {
+    const fetch = mockFetch({
+      [ORDER_URL]: [
+        () => jsonResponse(makeOrder({ status: 'RECEIVED' })),
+        () => jsonResponse(makeOrder({ status: 'READY' })),
+      ],
+      [STALL_URL]: () => jsonResponse(makeStall()),
+    });
+    renderApp(`/orders/${ORDER_ID}`);
+    await screen.findByText('A001');
+    expect(FakeEventSource.latest.url).toBe(`/api/live/streams/orders/${ORDER_ID}`);
+
+    act(() =>
+      FakeEventSource.latest.sendChange({ orderId: ORDER_ID, stallId: STALL_ID, status: 'READY' }),
+    );
+
+    expect(await within(statusCard()).findByText('Ready! Collect at')).toBeInTheDocument();
+    expect(ordersFetched(fetch)).toBe(2);
+  });
+
+  it('catches up after the stream reconnects', async () => {
+    mockFetch({
+      [ORDER_URL]: [
+        () => jsonResponse(makeOrder({ status: 'RECEIVED' })),
+        () => jsonResponse(makeOrder({ status: 'PREPARING' })),
+      ],
+      [STALL_URL]: () => jsonResponse(makeStall()),
+    });
+    renderApp(`/orders/${ORDER_ID}`);
+    await screen.findByText('A001');
+
+    act(() => FakeEventSource.latest.fail());
+    act(() => FakeEventSource.latest.open());
+
+    expect(await within(statusCard()).findByText('Your food is being cooked now.')).toBeVisible();
+  });
+
+  it('does not keep listening to an order that is already collected', async () => {
+    mockFetch({
+      [ORDER_URL]: () => jsonResponse(makeOrder({ status: 'COLLECTED' })),
+      [STALL_URL]: () => jsonResponse(makeStall()),
+    });
+    renderApp(`/orders/${ORDER_ID}`);
+    await screen.findByText('Enjoy!');
+
+    expect(FakeEventSource.instances.every((source) => source.closed)).toBe(true);
+  });
+
+  it('falls back to asking every few seconds while the stream is down', async () => {
     useFakeClock();
+    FakeEventSource.autoOpen = false;
     mockFetch({
       [ORDER_URL]: [
         () => jsonResponse(makeOrder({ status: 'RECEIVED' })),
@@ -105,7 +154,7 @@ describe('OrderTracker', () => {
     renderApp(`/orders/${ORDER_ID}`);
     await screen.findByText('A001');
 
-    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(LIVE_POLL_INTERVAL_MS);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
     expect(screen.getByText('A001')).toBeInTheDocument();

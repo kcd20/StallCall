@@ -1,23 +1,45 @@
-import { useQuery } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { OrderStatus } from '@stallcall/shared';
 import { Button, StatusPill } from '@stallcall/ui';
 import { useParams } from 'react-router';
-import { ApiError, fetchOrder, fetchStall, type Order, type StallDetail } from './api.ts';
+import {
+  ApiError,
+  fetchOrder,
+  fetchStall,
+  orderStreamUrl,
+  type Order,
+  type StallDetail,
+} from './api.ts';
 import { BackLink } from './BackLink.tsx';
 import { Message } from './Message.tsx';
 import { OfflineBanner } from './OfflineBanner.tsx';
 import { formatPrice } from './money.ts';
 import { isFinal, pollInterval, STEPS, stepState, type Step } from './order-progress.ts';
+import { useLiveStream } from './useLiveStream.ts';
 import styles from './OrderTracker.module.css';
 
 // Follows one order at /orders/:orderId (screens C5a–C5c of the design).
-// It asks order-service again every few seconds until the order is final.
+// notification-service says when it changes; polling is the safety net. Both
+// stop once the order is collected or cancelled.
 export function OrderTracker() {
   const { orderId = '' } = useParams();
+  const queryKey = ['order', orderId];
+
+  // Listen for changes until the order is final. The latest order comes from
+  // the query cache, since the query below needs `streaming` to pick its pace.
+  const queryClient = useQueryClient();
+  const refresh = () => queryClient.invalidateQueries({ queryKey });
+  const latest = queryClient.getQueryData<Order>(queryKey);
+  const finished = latest ? isFinal(latest.status) : false;
+  const streaming = useLiveStream(finished ? null : orderStreamUrl(orderId), {
+    onChange: refresh,
+    onReconnect: refresh,
+  });
+
   const order = useQuery({
-    queryKey: ['order', orderId],
+    queryKey,
     queryFn: () => fetchOrder(orderId),
-    refetchInterval: (query) => pollInterval(query.state.data?.status),
+    refetchInterval: (query) => pollInterval(query.state.data?.status, streaming),
   });
   const stallId = order.data?.stallId;
   const stall = useQuery({

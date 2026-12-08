@@ -1,9 +1,9 @@
-import { screen, within } from '@testing-library/react';
+import { act, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Stall } from './api.ts';
 import { CHECKOUT_ID, LAKSA_STALL_ID, makeCheckout, makeStall, ORDER_ID } from './fixtures.ts';
-import { POLL_INTERVAL_MS } from './order-progress.ts';
-import { jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
+import { LIVE_POLL_INTERVAL_MS, POLL_INTERVAL_MS } from './order-progress.ts';
+import { FakeEventSource, jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
 
 const CHECKOUT_URL = `/api/order/checkouts/${CHECKOUT_ID}`;
 const STALLS_URL = '/api/menu/stalls';
@@ -56,8 +56,35 @@ describe('CheckoutTracker', () => {
     ).toHaveAttribute('href', `/orders/${ORDER_ID}`);
   });
 
-  it('picks up a stall marking its order ready', async () => {
+  it('shows a stall marking its order ready the moment the stream says so', async () => {
+    mockFetch({
+      [CHECKOUT_URL]: [
+        () => jsonResponse(makeCheckout(['PREPARING', 'RECEIVED'])),
+        () => jsonResponse(makeCheckout(['PREPARING', 'READY'])),
+      ],
+      [STALLS_URL]: serveStalls,
+    });
+    renderApp(`/checkouts/${CHECKOUT_ID}`);
+    await screen.findByRole('article', { name: 'Katong Laksa' });
+    expect(FakeEventSource.latest.url).toBe(`/api/live/streams/checkouts/${CHECKOUT_ID}`);
+
+    act(() =>
+      FakeEventSource.latest.sendChange({
+        orderId: 'laksa-order',
+        stallId: LAKSA_STALL_ID,
+        status: 'READY',
+      }),
+    );
+
+    expect(await screen.findByText('1 of 2 ready to collect')).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Katong Laksa' })).toHaveTextContent(
+      'Ready! Collect at #01-42',
+    );
+  });
+
+  it('falls back to asking every few seconds while the stream is down', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
+    FakeEventSource.autoOpen = false;
     mockFetch({
       [CHECKOUT_URL]: [
         () => jsonResponse(makeCheckout(['PREPARING', 'RECEIVED'])),
@@ -71,9 +98,42 @@ describe('CheckoutTracker', () => {
     await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
 
     expect(await screen.findByText('1 of 2 ready to collect')).toBeInTheDocument();
-    expect(screen.getByRole('article', { name: 'Katong Laksa' })).toHaveTextContent(
-      'Ready! Collect at #01-42',
-    );
+  });
+
+  it('only asks every 30 seconds while the stream is up', async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    const fetch = mockFetch({
+      [CHECKOUT_URL]: () => jsonResponse(makeCheckout(['PREPARING', 'RECEIVED'])),
+      [STALLS_URL]: serveStalls,
+    });
+    renderApp(`/checkouts/${CHECKOUT_ID}`);
+    await screen.findByRole('article', { name: 'Katong Laksa' });
+    const checkoutFetches = () => fetch.mock.calls.filter(([url]) => url === CHECKOUT_URL).length;
+
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    expect(checkoutFetches()).toBe(1);
+
+    await vi.advanceTimersByTimeAsync(LIVE_POLL_INTERVAL_MS - POLL_INTERVAL_MS);
+    expect(checkoutFetches()).toBe(2);
+  });
+
+  it('stops listening once every order is collected or cancelled', async () => {
+    mockFetch({
+      [CHECKOUT_URL]: [
+        () => jsonResponse(makeCheckout(['READY', 'READY'])),
+        () => jsonResponse(makeCheckout(['COLLECTED', 'COLLECTED'])),
+      ],
+      [STALLS_URL]: serveStalls,
+    });
+    renderApp(`/checkouts/${CHECKOUT_ID}`);
+    await screen.findByText('2 of 2 ready to collect');
+    const stream = FakeEventSource.latest;
+
+    act(() => stream.sendChange({ orderId: 'x', stallId: LAKSA_STALL_ID, status: 'COLLECTED' }));
+
+    await screen.findAllByText('Collected');
+    expect(stream.closed).toBe(true);
+    expect(FakeEventSource.instances.filter((s) => !s.closed)).toHaveLength(0);
   });
 
   it('stops asking once every order is collected or cancelled', async () => {
@@ -103,7 +163,7 @@ describe('CheckoutTracker', () => {
     renderApp(`/checkouts/${CHECKOUT_ID}`);
     await screen.findByRole('article', { name: 'Katong Laksa' });
 
-    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    await vi.advanceTimersByTimeAsync(LIVE_POLL_INTERVAL_MS);
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Connection lost');
     expect(screen.getAllByRole('article')).toHaveLength(2);

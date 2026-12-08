@@ -1,7 +1,9 @@
 import type { OrderStatus } from '@stallcall/shared';
 
-// How often the tracker asks order-service for news.
-// TODO(week 3): replace polling with live updates pushed from the server.
+// How often the trackers ask order-service for news. While the live stream is
+// connected, changes arrive the moment they happen, so polling is only a
+// safety net; while it is down, polling is how changes arrive.
+export const LIVE_POLL_INTERVAL_MS = 30_000;
 export const POLL_INTERVAL_MS = 5000;
 
 // Once an order is collected or cancelled it never changes again.
@@ -9,14 +11,20 @@ export function isFinal(status: OrderStatus): boolean {
   return status === 'COLLECTED' || status === 'CANCELLED';
 }
 
-// For TanStack Query's refetchInterval: keep asking until the order is final.
-export function pollInterval(status: OrderStatus | undefined): number | false {
-  return status && isFinal(status) ? false : POLL_INTERVAL_MS;
+// For TanStack Query's refetchInterval: keep asking until the order is final,
+// rarely while the live stream is connected.
+export function pollInterval(status: OrderStatus | undefined, streaming = false): number | false {
+  if (status && isFinal(status)) return false;
+  return streaming ? LIVE_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
 }
 
 // The same for a checkout: keep asking until every stall's order is final.
-export function checkoutPollInterval(statuses: OrderStatus[] | undefined): number | false {
-  return statuses && statuses.every(isFinal) ? false : POLL_INTERVAL_MS;
+export function checkoutPollInterval(
+  statuses: OrderStatus[] | undefined,
+  streaming = false,
+): number | false {
+  if (statuses && statuses.every(isFinal)) return false;
+  return streaming ? LIVE_POLL_INTERVAL_MS : POLL_INTERVAL_MS;
 }
 
 export type StepState = 'done' | 'now' | 'todo';

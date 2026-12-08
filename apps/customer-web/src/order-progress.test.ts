@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import {
   checkoutPollInterval,
   isFinal,
+  LIVE_POLL_INTERVAL_MS,
   POLL_INTERVAL_MS,
   pollInterval,
   stepState,
@@ -23,6 +24,11 @@ describe('pollInterval', () => {
   it('polls before the first answer arrives', () => {
     expect(pollInterval(undefined)).toBe(POLL_INTERVAL_MS);
   });
+
+  it('polls only now and then while the live stream is connected', () => {
+    expect(pollInterval('PREPARING', true)).toBe(LIVE_POLL_INTERVAL_MS);
+    expect(pollInterval('COLLECTED', true)).toBe(false);
+  });
 });
 
 describe('checkoutPollInterval', () => {
@@ -36,6 +42,11 @@ describe('checkoutPollInterval', () => {
 
   it('polls before the first answer arrives', () => {
     expect(checkoutPollInterval(undefined)).toBe(POLL_INTERVAL_MS);
+  });
+
+  it('polls only now and then while the live stream is connected', () => {
+    expect(checkoutPollInterval(['READY', 'PREPARING'], true)).toBe(LIVE_POLL_INTERVAL_MS);
+    expect(checkoutPollInterval(['COLLECTED', 'CANCELLED'], true)).toBe(false);
   });
 });
 
