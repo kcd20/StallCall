@@ -9,9 +9,18 @@ const BaseEventSchema = z.object({
   orderId: z.string().min(1),
 });
 
+// The RabbitMQ topic exchange every service publishes its events to. Each event
+// is published with its `type` as the routing key (e.g. "OrderStatusChanged"),
+// so a consumer binds its queue to just the types it cares about.
+export const EVENTS_EXCHANGE = 'stallcall.events';
+
+// Published when an order is placed (previousStatus null) and on every status
+// change after that.
 export const OrderStatusChangedSchema = BaseEventSchema.extend({
   type: z.literal('OrderStatusChanged'),
   stallId: z.string().min(1),
+  // The checkout the order was placed in; null for an order placed on its own.
+  checkoutId: z.string().min(1).nullable(),
   previousStatus: OrderStatusSchema.nullable(),
   newStatus: OrderStatusSchema,
 });
