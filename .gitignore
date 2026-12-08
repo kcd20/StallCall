@@ -158,3 +158,6 @@ vite.config.ts.timestamp-*
 
 # TypeScript incremental build info
 *.tsbuildinfo
+
+# Cloudflare Wrangler caches
+.wrangler/
