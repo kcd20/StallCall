@@ -24,6 +24,9 @@ export function handleMessage(
 }
 
 export interface EventConsumer {
+  // Resolves once the queue is bound and listening (again after a reconnect
+  // it simply stays resolved). Useful for tests and logs.
+  ready: Promise<void>;
   close(): Promise<void>;
 }
 
@@ -55,8 +58,10 @@ export function createEventConsumer(
     (msg) => handleMessage(msg.body, onEvent, log),
   );
   consumer.on('error', (err) => log.error({ err }, 'RabbitMQ consumer error'));
+  const ready = new Promise<void>((resolve) => consumer.once('ready', () => resolve()));
 
   return {
+    ready,
     async close() {
       await consumer.close();
       await connection.close();
