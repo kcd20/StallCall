@@ -1,5 +1,7 @@
 import { afterAll, describe, expect, it } from 'vitest';
+import { OrderStatusChangedSchema, type OrderStatusChanged } from '@stallcall/shared';
 import { buildApp } from './app.js';
+import type { EventPublisher } from './events.js';
 import { formatOrderNumber } from './order-number.js';
 import type { NewOrder, OrderStore } from './order-store.js';
 import type { Checkout, Order } from './schemas.js';
@@ -58,6 +60,17 @@ function fakeStore(): OrderStore {
 const STALL_ID = '6f1c2a4e-0000-4000-8000-000000000001';
 const UNKNOWN_ID = '6f1c2a4e-0000-4000-8000-000000000999';
 
+// Records published events instead of sending them to RabbitMQ.
+function fakeEvents(): EventPublisher & { published: OrderStatusChanged[] } {
+  const published: OrderStatusChanged[] = [];
+  return {
+    published,
+    publish: async (event) => {
+      published.push(event);
+    },
+  };
+}
+
 const validOrder = {
   stallId: STALL_ID,
   customerName: 'Mei Ling',
@@ -79,7 +92,7 @@ const validOrder = {
 };
 
 describe('GET /health', () => {
-  const app = buildApp({ store: fakeStore() });
+  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   it('returns ok with the service name', async () => {
@@ -91,7 +104,7 @@ describe('GET /health', () => {
 });
 
 describe('POST /orders', () => {
-  const app = buildApp({ store: fakeStore() });
+  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   it('creates a PENDING_PAYMENT order with a server-calculated total', async () => {
@@ -151,7 +164,7 @@ describe('POST /orders', () => {
 });
 
 describe('GET /orders/:id', () => {
-  const app = buildApp({ store: fakeStore() });
+  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   it('returns an order that was created', async () => {
@@ -195,7 +208,7 @@ function setStatus(app: App, id: string, status: string) {
 
 describe('GET /stalls/:stallId/orders', () => {
   const OTHER_STALL = '6f1c2a4e-0000-4000-8000-000000000002';
-  const app = buildApp({ store: fakeStore() });
+  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   it("lists only that stall's orders, newest first", async () => {
@@ -232,7 +245,7 @@ describe('GET /stalls/:stallId/orders', () => {
 });
 
 describe('PATCH /orders/:id/status', () => {
-  const app = buildApp({ store: fakeStore() });
+  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   it('walks an order through its whole happy path', async () => {
@@ -295,6 +308,7 @@ describe('PATCH /orders/:id/status', () => {
     const store = fakeStore();
     const racingApp = buildApp({
       store: { ...store, updateStatus: async () => null },
+      events: fakeEvents(),
     });
     const order = await placeOrder(racingApp);
 
@@ -308,7 +322,7 @@ describe('PATCH /orders/:id/status', () => {
 
 describe('POST /checkouts', () => {
   const LAKSA_STALL = '6f1c2a4e-0000-4000-8000-000000000002';
-  const app = buildApp({ store: fakeStore() });
+  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   // Chicken rice stall: 2 × 450 + 1 × 180 = 1080. Laksa stall: 1 × 650 = 650.
@@ -403,7 +417,7 @@ describe('POST /checkouts', () => {
 });
 
 describe('GET /checkouts/:id', () => {
-  const app = buildApp({ store: fakeStore() });
+  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   it('returns a checkout that was created, with its orders', async () => {
@@ -447,8 +461,111 @@ describe('GET /checkouts/:id', () => {
   });
 });
 
+describe('events', () => {
+  function setup() {
+    const events = fakeEvents();
+    const app = buildApp({ store: fakeStore(), events });
+    return { app, published: events.published };
+  }
+
+  it('announces a placed order as new, valid under the shared schema', async () => {
+    const { app, published } = setup();
+    const order = await placeOrder(app);
+
+    expect(published).toEqual([
+      {
+        type: 'OrderStatusChanged',
+        eventId: expect.any(String),
+        occurredAt: order.updatedAt,
+        orderId: order.id,
+        stallId: STALL_ID,
+        checkoutId: null,
+        previousStatus: null,
+        newStatus: 'PENDING_PAYMENT',
+      },
+    ]);
+    expect(OrderStatusChangedSchema.safeParse(published[0]).success).toBe(true);
+    await app.close();
+  });
+
+  it('announces every order in a checkout, each linked to the checkout', async () => {
+    const { app, published } = setup();
+    const res = await app.inject({
+      method: 'POST',
+      url: '/checkouts',
+      payload: {
+        customerName: 'Mei Ling',
+        orders: [
+          { stallId: STALL_ID, items: validOrder.items },
+          { stallId: '6f1c2a4e-0000-4000-8000-000000000002', items: validOrder.items },
+        ],
+      },
+    });
+    const checkout = res.json() as Checkout;
+
+    expect(published.map((e) => [e.orderId, e.checkoutId, e.previousStatus])).toEqual(
+      checkout.orders.map((o) => [o.id, checkout.id, null]),
+    );
+    await app.close();
+  });
+
+  it('announces a status change with where the order came from', async () => {
+    const { app, published } = setup();
+    const order = await placeOrder(app);
+    const res = await setStatus(app, order.id, 'RECEIVED');
+
+    expect(published).toHaveLength(2);
+    expect(published[1]).toMatchObject({
+      orderId: order.id,
+      previousStatus: 'PENDING_PAYMENT',
+      newStatus: 'RECEIVED',
+      occurredAt: (res.json() as Order).updatedAt,
+    });
+    // Each event has its own id, so consumers can skip duplicates.
+    expect(published[1]!.eventId).not.toBe(published[0]!.eventId);
+    await app.close();
+  });
+
+  it('announces nothing when a change is refused or the order is missing', async () => {
+    const { app, published } = setup();
+    const order = await placeOrder(app);
+    published.length = 0;
+
+    expect((await setStatus(app, order.id, 'READY')).statusCode).toBe(409);
+    expect((await setStatus(app, crypto.randomUUID(), 'RECEIVED')).statusCode).toBe(404);
+    expect((await app.inject({ method: 'POST', url: '/orders', payload: {} })).statusCode).toBe(
+      400,
+    );
+    expect(published).toEqual([]);
+    await app.close();
+  });
+
+  it('still saves the order when publishing fails, and logs the failure', async () => {
+    const logs: string[] = [];
+    const app = buildApp(
+      {
+        store: fakeStore(),
+        events: { publish: () => Promise.reject(new Error('RabbitMQ is down')) },
+      },
+      { logger: { level: 'error', stream: { write: (line: string) => logs.push(line) } } },
+    );
+
+    const res = await app.inject({ method: 'POST', url: '/orders', payload: validOrder });
+    await new Promise((resolve) => setImmediate(resolve)); // let the failed publish settle
+
+    expect(res.statusCode).toBe(201);
+    expect(logs).toHaveLength(1);
+    expect(JSON.parse(logs[0]!)).toMatchObject({
+      msg: 'Failed to publish event',
+      orderId: (res.json() as Order).id,
+      err: { message: 'RabbitMQ is down' },
+    });
+    await app.close();
+  });
+});
+
 describe('API docs', () => {
-  const app = buildApp({ store: fakeStore() });
+  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   it('serves an OpenAPI description of every route', async () => {

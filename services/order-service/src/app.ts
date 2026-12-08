@@ -1,12 +1,14 @@
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
-import Fastify, { type FastifyServerOptions } from 'fastify';
+import Fastify, { type FastifyBaseLogger, type FastifyServerOptions } from 'fastify';
 import {
   jsonSchemaTransform,
   serializerCompiler,
   validatorCompiler,
   type FastifyPluginAsyncZod,
 } from 'fastify-type-provider-zod';
+import type { OrderStatusChanged } from '@stallcall/shared';
+import { orderStatusChanged, type EventPublisher } from './events.js';
 import { checkTransition } from './order-status.js';
 import type { OrderStore } from './order-store.js';
 import { calculateTotalCents } from './pricing.js';
@@ -27,13 +29,14 @@ import {
 
 export const SERVICE_NAME = 'order-service';
 
-// What the app needs from outside. index.ts passes the real Prisma store;
-// tests pass a fake.
+// What the app needs from outside. index.ts passes the real Prisma store and
+// RabbitMQ publisher; tests pass fakes.
 export interface AppDeps {
   store: OrderStore;
+  events: EventPublisher;
 }
 
-export function buildApp({ store }: AppDeps, opts: FastifyServerOptions = {}) {
+export function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
   const app = Fastify(opts);
 
   // Let Fastify validate requests and responses with Zod schemas.
@@ -50,12 +53,27 @@ export function buildApp({ store }: AppDeps, opts: FastifyServerOptions = {}) {
   app.register(swaggerUi, { routePrefix: '/docs' });
 
   // Registered after swagger, so swagger sees every route below.
-  app.register(routes(store));
+  app.register(routes(deps));
 
   return app;
 }
 
-function routes(store: OrderStore): FastifyPluginAsyncZod {
+function routes({ store, events }: AppDeps): FastifyPluginAsyncZod {
+  // Tells other services about saved changes, without making the customer or
+  // stall wait for RabbitMQ. Best effort: if a publish fails it is logged and
+  // the change stays saved; the apps' polling still picks it up.
+  // TODO(payment): payments will need guaranteed delivery (an outbox table).
+  function announce(log: FastifyBaseLogger, changes: OrderStatusChanged[]) {
+    for (const event of changes) {
+      events.publish(event).catch((err: unknown) => {
+        log.error(
+          { err, eventId: event.eventId, orderId: event.orderId },
+          'Failed to publish event',
+        );
+      });
+    }
+  }
+
   return async (app) => {
     app.get(
       '/health',
@@ -79,9 +97,7 @@ function routes(store: OrderStore): FastifyPluginAsyncZod {
           totalCents: calculateTotalCents(request.body.items),
         });
 
-        // TODO(week 3): publish OrderStatusChanged (previousStatus: null,
-        // newStatus: PENDING_PAYMENT) to RabbitMQ here.
-
+        announce(request.log, [orderStatusChanged(order, null)]);
         return reply.code(201).send(order);
       },
     );
@@ -111,7 +127,10 @@ function routes(store: OrderStore): FastifyPluginAsyncZod {
           totalCents: orders.reduce((sum, order) => sum + order.totalCents, 0),
         });
 
-        // TODO(week 3): publish OrderStatusChanged for each order, as POST /orders does.
+        announce(
+          request.log,
+          checkout.orders.map((order) => orderStatusChanged(order, null)),
+        );
         // TODO(payment): payment-service charges checkout.totalCents once.
 
         return reply.code(201).send(checkout);
@@ -199,9 +218,7 @@ function routes(store: OrderStore): FastifyPluginAsyncZod {
             .send(conflict('Order status changed while updating; fetch it and try again'));
         }
 
-        // TODO(week 3): publish OrderStatusChanged (previousStatus: from,
-        // newStatus: to) to RabbitMQ here.
-
+        announce(request.log, [orderStatusChanged(updated, from)]);
         return updated;
       },
     );
