@@ -85,6 +85,99 @@ jobs:
           if-no-files-found: ignore
           retention-days: 14
 
+  # Runs the real services together and checks the payment flow end to end:
+  # place a checkout, decline, pay, and see the orders reach the stalls.
+  e2e:
+    runs-on: ubuntu-latest
+    # Its own Postgres and RabbitMQ, separate from the build-test job's.
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: stallcall
+          POSTGRES_PASSWORD: stallcall
+          POSTGRES_DB: stallcall_e2e
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stallcall -d stallcall_e2e"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      rabbitmq:
+        image: rabbitmq:3
+        env:
+          RABBITMQ_DEFAULT_USER: stallcall
+          RABBITMQ_DEFAULT_PASS: stallcall
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://stallcall:stallcall@localhost:5432/stallcall_e2e
+      RABBITMQ_URL: amqp://stallcall:stallcall@localhost:5672
+      ORDER_SERVICE_URL: http://localhost:4002
+      PAYMENT_PROVIDER: mock
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+
+      - name: Build the services
+        run: >-
+          npm run build -w @stallcall/shared -w @stallcall/order-service
+          -w @stallcall/payment-service -w @stallcall/notification-service
+
+      - name: Create the database tables
+        run: |
+          npm exec -w @stallcall/order-service -- prisma migrate deploy
+          npm exec -w @stallcall/payment-service -- prisma migrate deploy
+
+      # In the background, each writing to its own log file.
+      - name: Start the services
+        run: |
+          mkdir -p e2e-logs
+          start() {
+            (cd "services/$1" && PORT=$2 nohup node dist/index.js > "../../e2e-logs/$1.log" 2>&1 &)
+          }
+          start order-service 4002
+          start payment-service 4003
+          start notification-service 4004
+
+      # Up is not enough: an event published before a queue is listening is
+      # dropped, so wait until both consumers say they are listening.
+      - name: Wait until the services listen to RabbitMQ
+        run: |
+          for i in $(seq 1 60); do
+            if grep -q 'Listening for payments' e2e-logs/order-service.log 2>/dev/null &&
+               grep -q 'Listening for order changes' e2e-logs/notification-service.log 2>/dev/null; then
+              exit 0
+            fi
+            sleep 1
+          done
+          echo "The services never started listening to RabbitMQ"
+          exit 1
+
+      - name: Check the payment flow
+        run: node scripts/e2e-payment.mjs
+
+      - name: Service logs
+        if: ${{ failure() }}
+        run: |
+          for log in e2e-logs/*.log; do
+            echo "::group::$log"
+            cat "$log"
+            echo "::endgroup::"
+          done
+
   # Builds each service's Docker image to prove the Dockerfiles still work.
   # Nothing is pushed anywhere yet.
   docker:

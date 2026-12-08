@@ -1,0 +1,232 @@
+// End-to-end check of paying for an order, against the real running services:
+// order-service, payment-service and notification-service, with Postgres and
+// RabbitMQ between them. CI's e2e job starts them and runs this; it plays the
+// customer and fails loudly if any step goes wrong.
+//
+//   node scripts/e2e-payment.mjs
+//
+// Each service's address can be changed with ORDER_SERVICE_URL,
+// PAYMENT_SERVICE_URL and NOTIFICATION_SERVICE_URL. Plain Node, no packages.
+
+const ORDER = process.env.ORDER_SERVICE_URL ?? 'http://localhost:4002';
+const PAYMENT = process.env.PAYMENT_SERVICE_URL ?? 'http://localhost:4003';
+const LIVE = process.env.NOTIFICATION_SERVICE_URL ?? 'http://localhost:4004';
+
+// Two stalls, as the customer app would send them. menu-service isn't needed:
+// order-service takes the dish names and prices as given (TODO(menu-check)).
+const STALL_A = '6f1c2a4e-0000-4000-8000-0000000000e1';
+const STALL_B = '6f1c2a4e-0000-4000-8000-0000000000e2';
+const CUSTOMER = 'E2E check';
+
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+function check(condition, message) {
+  if (!condition) throw new Error(message);
+}
+
+function pass(message) {
+  console.log(`  ✓ ${message}`);
+}
+
+async function call(method, url, body) {
+  const res = await fetch(url, {
+    method,
+    headers: body === undefined ? {} : { 'Content-Type': 'application/json' },
+    body: body === undefined ? undefined : JSON.stringify(body),
+  });
+  const text = await res.text();
+  let json = null;
+  try {
+    json = JSON.parse(text);
+  } catch {
+    // Not JSON; `text` is kept for the error message.
+  }
+  return { status: res.status, body: json, text };
+}
+
+async function expectStatus(expected, method, url, body) {
+  const res = await call(method, url, body);
+  check(
+    res.status === expected,
+    `${method} ${url} answered ${res.status}, expected ${expected}: ${res.text}`,
+  );
+  return res.body;
+}
+
+// Asks again until `get` returns something truthy, or gives up after `ms`.
+async function eventually(what, get, ms = 15_000) {
+  const deadline = Date.now() + ms;
+  for (;;) {
+    const value = await get();
+    if (value) return value;
+    if (Date.now() > deadline) throw new Error(`Timed out after ${ms / 1000}s waiting for ${what}`);
+    await sleep(200);
+  }
+}
+
+async function waitForHealth(name, base) {
+  await eventually(
+    `${name} to be up at ${base}`,
+    async () => {
+      try {
+        return (await fetch(`${base}/health`)).ok;
+      } catch {
+        return false; // not listening yet
+      }
+    },
+    60_000,
+  );
+  pass(`${name} is up`);
+}
+
+// Listens to notification-service's live stream for a checkout, the way the
+// customer's tracker does, and collects every "order-changed" message.
+async function watchCheckout(checkoutId) {
+  const controller = new AbortController();
+  const res = await fetch(`${LIVE}/streams/checkouts/${checkoutId}`, {
+    signal: controller.signal,
+  });
+  check(res.ok, `The live stream answered ${res.status}`);
+  const changes = [];
+  const reading = (async () => {
+    const decoder = new TextDecoder();
+    let buffer = '';
+    try {
+      for await (const chunk of res.body) {
+        buffer += decoder.decode(chunk, { stream: true });
+        // Messages are separated by a blank line.
+        let end;
+        while ((end = buffer.indexOf('\n\n')) !== -1) {
+          const message = buffer.slice(0, end);
+          buffer = buffer.slice(end + 2);
+          const lines = message.split('\n');
+          const data = lines.find((line) => line.startsWith('data: '));
+          if (lines.includes('event: order-changed') && data)
+            changes.push(JSON.parse(data.slice(6)));
+        }
+      }
+    } catch (err) {
+      if (err.name !== 'AbortError') throw err;
+    }
+  })();
+  return {
+    changes,
+    async stop() {
+      controller.abort();
+      await reading;
+    },
+  };
+}
+
+function placeCheckout() {
+  return expectStatus(201, 'POST', `${ORDER}/checkouts`, {
+    customerName: CUSTOMER,
+    orders: [
+      {
+        stallId: STALL_A,
+        items: [
+          {
+            dishId: crypto.randomUUID(),
+            dishName: 'Chicken Rice',
+            unitPriceCents: 450,
+            quantity: 2,
+          },
+        ],
+      },
+      {
+        stallId: STALL_B,
+        items: [
+          { dishId: crypto.randomUUID(), dishName: 'Laksa', unitPriceCents: 650, quantity: 1 },
+        ],
+      },
+    ],
+  });
+}
+
+const statuses = async (checkoutId) =>
+  (await expectStatus(200, 'GET', `${ORDER}/checkouts/${checkoutId}`)).orders.map(
+    (order) => order.status,
+  );
+
+async function main() {
+  console.log('Waiting for the services');
+  await waitForHealth('order-service', ORDER);
+  await waitForHealth('payment-service', PAYMENT);
+  await waitForHealth('notification-service', LIVE);
+
+  console.log('A customer places orders at two stalls');
+  const checkout = await placeCheckout();
+  check(checkout.totalCents === 1550, `Expected a total of 1550 cents, got ${checkout.totalCents}`);
+  check(
+    checkout.orders.every((order) => order.status === 'PENDING_PAYMENT'),
+    'New orders should wait for payment',
+  );
+  pass(`checkout ${checkout.id}: 2 orders awaiting payment, S$15.50 in total`);
+  const stream = await watchCheckout(checkout.id);
+  pass('the tracker is listening for live updates');
+
+  console.log('The first payment is declined');
+  const first = await expectStatus(201, 'POST', `${PAYMENT}/payments`, { checkoutId: checkout.id });
+  check(
+    first.amountCents === checkout.totalCents,
+    `Payment is for ${first.amountCents} cents, but the checkout total is ${checkout.totalCents}`,
+  );
+  pass('payment-service charges the total from order-service');
+  const declined = await expectStatus(200, 'POST', `${PAYMENT}/payments/${first.id}/mock-result`, {
+    outcome: 'decline',
+  });
+  check(declined.status === 'FAILED', `Expected FAILED, got ${declined.status}`);
+  // Give the PaymentFailed event time to go through, then check it changed nothing.
+  await sleep(1500);
+  check(
+    (await statuses(checkout.id)).every((status) => status === 'PENDING_PAYMENT'),
+    'A declined payment must not send the orders to the stalls',
+  );
+  pass('declined: the orders still wait for payment');
+
+  console.log('The customer tries again and pays');
+  const retry = await expectStatus(201, 'POST', `${PAYMENT}/payments`, { checkoutId: checkout.id });
+  check(retry.id !== first.id, 'Trying again should start a new payment');
+  const paid = await expectStatus(200, 'POST', `${PAYMENT}/payments/${retry.id}/mock-result`, {
+    outcome: 'pay',
+  });
+  check(paid.status === 'SUCCEEDED', `Expected SUCCEEDED, got ${paid.status}`);
+  const started = Date.now();
+  await eventually('the orders to reach the stalls', async () =>
+    (await statuses(checkout.id)).every((status) => status === 'RECEIVED'),
+  );
+  pass(`both orders reached the stalls ${Date.now() - started} ms after paying`);
+  const orderIds = checkout.orders.map((order) => order.id);
+  await eventually('the live stream to report both orders', async () =>
+    orderIds.every((id) =>
+      stream.changes.some((change) => change.orderId === id && change.status === 'RECEIVED'),
+    ),
+  );
+  await stream.stop();
+  pass("the customer's tracker heard about both orders live");
+
+  console.log('Safety rules');
+  const again = await expectStatus(409, 'POST', `${PAYMENT}/payments`, {
+    checkoutId: checkout.id,
+  });
+  pass(`a paid checkout can't be paid again ("${again.message}")`);
+  await expectStatus(409, 'POST', `${PAYMENT}/payments/${retry.id}/mock-result`, {
+    outcome: 'decline',
+  });
+  pass("a finished payment can't be changed");
+  const unpaid = await placeCheckout();
+  await expectStatus(409, 'PATCH', `${ORDER}/orders/${unpaid.orders[0].id}/status`, {
+    status: 'RECEIVED',
+  });
+  pass("an unpaid order can't be accepted by hand");
+
+  console.log('\nThe payment flow works end to end.');
+}
+
+try {
+  await main();
+  process.exit(0); // don't wait for idle connections to close
+} catch (err) {
+  console.error(`\n  ✗ ${err.message}`);
+  process.exit(1);
+}

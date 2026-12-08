@@ -58,6 +58,8 @@ export function createEventConsumer(
     (msg) => handleMessage(msg.body, onEvent, log),
   );
   consumer.on('error', (err) => log.error({ err }, 'RabbitMQ consumer error'));
+  // Also after every reconnect. The CI end-to-end job waits for this line.
+  consumer.on('ready', () => log.info('Listening for order changes'));
   const ready = new Promise<void>((resolve) => consumer.once('ready', () => resolve()));
 
   return {

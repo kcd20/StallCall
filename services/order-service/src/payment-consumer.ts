@@ -101,6 +101,8 @@ export function createPaymentConsumer(
     (msg) => handlePaymentMessage(msg.body, deps),
   );
   consumer.on('error', (err) => log.error({ err }, 'RabbitMQ consumer error (payments)'));
+  // Also after every reconnect. The CI end-to-end job waits for this line.
+  consumer.on('ready', () => log.info({ queue }, 'Listening for payments'));
   const ready = new Promise<void>((resolve) => consumer.once('ready', () => resolve()));
 
   return {
