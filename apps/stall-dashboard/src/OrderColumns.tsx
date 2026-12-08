@@ -85,9 +85,6 @@ function OrderCard({ order, isNew, minutes, since, onConflict }: OrderCardProps)
         <span className={styles.number}>{order.orderNumber}</span>
         <div className={styles.who}>
           {isNew && <span className={styles.newTag}>NEW</span>}
-          {order.status === 'PENDING_PAYMENT' && (
-            <span className={styles.unpaid}>Awaiting payment</span>
-          )}
           <span className={styles.name}>{order.customerName}</span>
         </div>
         <div className={styles.age} data-late={late}>

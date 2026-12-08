@@ -104,14 +104,16 @@ describe('Board', () => {
     expect(screen.getByRole('article', { name: 'Order A001' })).toHaveTextContent('20 minlate');
   });
 
-  it('marks orders that are not paid yet', async () => {
-    serve([makeOrder({ orderNumber: 'A006', status: 'PENDING_PAYMENT' })]);
+  it('leaves unpaid orders off the board', async () => {
+    serve([
+      makeOrder({ orderNumber: 'A006', status: 'PENDING_PAYMENT' }),
+      makeOrder({ orderNumber: 'A007' }),
+    ]);
 
     renderApp(BOARD);
 
-    expect(await screen.findByRole('article', { name: 'Order A006' })).toHaveTextContent(
-      'Awaiting payment',
-    );
+    expect(await screen.findByRole('article', { name: 'Order A007' })).toBeInTheDocument();
+    expect(screen.queryByRole('article', { name: 'Order A006' })).not.toBeInTheDocument();
   });
 
   it('warns when updates stop, but keeps the last known orders on screen', async () => {
@@ -160,6 +162,25 @@ describe('Board live updates', () => {
     // No waiting for a poll: the nudge fetches the orders straight away.
     expect(await screen.findByRole('article', { name: 'Order A007' })).toBeInTheDocument();
     expect(ordersFetches(fetch)).toBe(2);
+  });
+
+  it('shows an order in New the moment it is paid', async () => {
+    const unpaid = makeOrder({ orderNumber: 'A008', status: 'PENDING_PAYMENT' });
+    serve([unpaid], [{ ...unpaid, status: 'RECEIVED' }]);
+    renderApp(BOARD);
+    await screen.findByText('Live');
+    expect(screen.getByText('No orders yet')).toBeInTheDocument();
+
+    act(() =>
+      FakeEventSource.latest.sendChange({
+        orderId: unpaid.id,
+        stallId: STALL_ID,
+        status: 'RECEIVED',
+      }),
+    );
+
+    const card = await within(column('New')).findByRole('article', { name: 'Order A008' });
+    expect(card).toHaveTextContent('NEW');
   });
 
   it('only polls as a rare safety net while the stream is up', async () => {

@@ -36,7 +36,6 @@ const order = (status: Order['status']) => makeOrder({ id: ORDER_ID, orderNumber
 
 describe('moving orders along', () => {
   it.each([
-    ['PENDING_PAYMENT', 'Accept', 'RECEIVED', 'New'],
     ['RECEIVED', 'Start', 'PREPARING', 'Preparing'],
     ['PREPARING', 'Mark ready', 'READY', 'Ready'],
   ] as const)('%s: "%s" moves it to %s', async (from, button, to, columnName) => {

@@ -9,9 +9,8 @@ export interface NextStep {
 // The one big button on each card: the next step in the kitchen.
 // Mirrors order-service's state machine (order-status.ts).
 const NEXT_STEP: Record<OrderStatus, NextStep | null> = {
-  // TODO(payment): payment-service will move paid orders to RECEIVED itself;
-  // then unpaid orders get no button here.
-  PENDING_PAYMENT: { to: 'RECEIVED', label: 'Accept', busyLabel: 'Accepting…' },
+  // Not on the board: paying is what moves an order to RECEIVED.
+  PENDING_PAYMENT: null,
   RECEIVED: { to: 'PREPARING', label: 'Start', busyLabel: 'Starting…' },
   PREPARING: { to: 'READY', label: 'Mark ready', busyLabel: 'Marking ready…' },
   READY: { to: 'COLLECTED', label: 'Collected', busyLabel: 'Saving…' },
@@ -23,7 +22,8 @@ export function nextStep(status: OrderStatus): NextStep | null {
   return NEXT_STEP[status];
 }
 
-// Orders can be cancelled until cooking starts.
+// Orders can be cancelled until cooking starts. (Unpaid orders can be
+// cancelled too, but they aren't on the board.)
 export function canCancel(status: OrderStatus): boolean {
-  return status === 'PENDING_PAYMENT' || status === 'RECEIVED';
+  return status === 'RECEIVED';
 }

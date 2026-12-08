@@ -12,12 +12,11 @@ export const LATE_AFTER_MINUTES = 15;
 
 export type ColumnId = 'new' | 'preparing' | 'ready';
 
-// Which column each status goes in. Collected and cancelled orders are done,
-// so they leave the board.
-// TODO(payment): PENDING_PAYMENT orders show as New until payment exists;
-// then only paid (RECEIVED) orders should reach the kitchen.
+// Which column each status goes in. Unpaid orders aren't for the kitchen yet:
+// they arrive in New once paid. Collected and cancelled orders are done, so
+// they leave the board.
 const COLUMN_OF: Record<OrderStatus, ColumnId | null> = {
-  PENDING_PAYMENT: 'new',
+  PENDING_PAYMENT: null,
   RECEIVED: 'new',
   PREPARING: 'preparing',
   READY: 'ready',

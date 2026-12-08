@@ -12,15 +12,20 @@ function order(orderNumber: string, status: Order['status'], minute: number): Or
 describe('toColumns', () => {
   it('puts each order in the column for its status', () => {
     const columns = toColumns([
-      order('A1', 'PENDING_PAYMENT', 1),
       order('A2', 'RECEIVED', 2),
       order('A3', 'PREPARING', 3),
       order('A4', 'READY', 4),
     ]);
 
-    expect(columns.new.map((o) => o.orderNumber)).toEqual(['A1', 'A2']);
+    expect(columns.new.map((o) => o.orderNumber)).toEqual(['A2']);
     expect(columns.preparing.map((o) => o.orderNumber)).toEqual(['A3']);
     expect(columns.ready.map((o) => o.orderNumber)).toEqual(['A4']);
+  });
+
+  it('leaves unpaid orders off the board: they are not for the kitchen yet', () => {
+    const columns = toColumns([order('A1', 'PENDING_PAYMENT', 1)]);
+
+    expect(Object.values(columns).flat()).toEqual([]);
   });
 
   it('leaves collected and cancelled orders off the board', () => {

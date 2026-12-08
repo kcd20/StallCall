@@ -214,9 +214,16 @@ function setStatus(app: App, id: string, status: string) {
   return app.inject({ method: 'PATCH', url: `/orders/${id}/status`, payload: { status } });
 }
 
+// Stands in for a successful payment, which moves an order to RECEIVED
+// without going through the API (see payment-consumer.ts).
+async function markPaid(store: OrderStore, id: string) {
+  await store.updateStatus(id, 'PENDING_PAYMENT', 'RECEIVED');
+}
+
 describe('GET /stalls/:stallId/orders', () => {
   const OTHER_STALL = '6f1c2a4e-0000-4000-8000-000000000002';
-  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
+  const store = fakeStore();
+  const app = buildApp({ store, events: fakeEvents() });
   afterAll(() => app.close());
 
   it("lists only that stall's orders, newest first", async () => {
@@ -232,7 +239,7 @@ describe('GET /stalls/:stallId/orders', () => {
 
   it('filters by status', async () => {
     const received = await placeOrder(app);
-    await setStatus(app, received.id, 'RECEIVED');
+    await markPaid(store, received.id);
 
     const res = await app.inject({
       method: 'GET',
@@ -253,22 +260,43 @@ describe('GET /stalls/:stallId/orders', () => {
 });
 
 describe('PATCH /orders/:id/status', () => {
-  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
+  const store = fakeStore();
+  const app = buildApp({ store, events: fakeEvents() });
   afterAll(() => app.close());
 
-  it('walks an order through its whole happy path', async () => {
+  it('walks a paid order through the kitchen to collection', async () => {
     const order = await placeOrder(app);
+    await markPaid(store, order.id);
 
-    for (const status of ['RECEIVED', 'PREPARING', 'READY', 'COLLECTED']) {
+    for (const status of ['PREPARING', 'READY', 'COLLECTED']) {
       const res = await setStatus(app, order.id, status);
       expect(res.statusCode).toBe(200);
       expect(res.json().status).toBe(status);
     }
   });
 
+  it('refuses to accept an unpaid order by hand', async () => {
+    const order = await placeOrder(app);
+
+    const res = await setStatus(app, order.id, 'RECEIVED');
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toBe(
+      'This order is not paid yet; it is received once it is paid for',
+    );
+    const after = await app.inject({ method: 'GET', url: `/orders/${order.id}` });
+    expect(after.json().status).toBe('PENDING_PAYMENT');
+  });
+
+  it('still lets an unpaid order be cancelled', async () => {
+    const order = await placeOrder(app);
+
+    expect((await setStatus(app, order.id, 'CANCELLED')).json().status).toBe('CANCELLED');
+  });
+
   it('returns 409 with a clear message for a jump the state machine forbids', async () => {
     const order = await placeOrder(app);
-    await setStatus(app, order.id, 'RECEIVED');
+    await markPaid(store, order.id);
 
     const res = await setStatus(app, order.id, 'READY'); // skips PREPARING
 
@@ -290,7 +318,7 @@ describe('PATCH /orders/:id/status', () => {
   });
 
   it('returns 404 for an unknown order', async () => {
-    const res = await setStatus(app, UNKNOWN_ID, 'RECEIVED');
+    const res = await setStatus(app, UNKNOWN_ID, 'PREPARING');
 
     expect(res.statusCode).toBe(404);
   });
@@ -312,7 +340,7 @@ describe('PATCH /orders/:id/status', () => {
 
   it('returns 409 when someone else changed the status first', async () => {
     // A store where another request always "wins" between our read and our
-    // write: getOrder still says RECEIVED, but the conditional update fails.
+    // write: getOrder still says PENDING_PAYMENT, but the conditional update fails.
     const store = fakeStore();
     const racingApp = buildApp({
       store: { ...store, updateStatus: async () => null },
@@ -320,7 +348,7 @@ describe('PATCH /orders/:id/status', () => {
     });
     const order = await placeOrder(racingApp);
 
-    const res = await setStatus(racingApp, order.id, 'RECEIVED');
+    const res = await setStatus(racingApp, order.id, 'CANCELLED');
 
     expect(res.statusCode).toBe(409);
     expect(res.json().message).toMatch(/changed while updating/);
@@ -454,11 +482,11 @@ describe('GET /checkouts/:id', () => {
       },
     });
     const orderId = created.json().orders[0].id;
-    await setStatus(app, orderId, 'RECEIVED');
+    await setStatus(app, orderId, 'CANCELLED');
 
     const res = await app.inject({ method: 'GET', url: `/checkouts/${created.json().id}` });
 
-    expect(res.json().orders[0].status).toBe('RECEIVED');
+    expect(res.json().orders[0].status).toBe('CANCELLED');
   });
 
   it('returns 404 for an unknown checkout', async () => {
@@ -520,13 +548,13 @@ describe('events', () => {
   it('announces a status change with where the order came from', async () => {
     const { app, published } = setup();
     const order = await placeOrder(app);
-    const res = await setStatus(app, order.id, 'RECEIVED');
+    const res = await setStatus(app, order.id, 'CANCELLED');
 
     expect(published).toHaveLength(2);
     expect(published[1]).toMatchObject({
       orderId: order.id,
       previousStatus: 'PENDING_PAYMENT',
-      newStatus: 'RECEIVED',
+      newStatus: 'CANCELLED',
       occurredAt: (res.json() as Order).updatedAt,
     });
     // Each event has its own id, so consumers can skip duplicates.
@@ -540,7 +568,8 @@ describe('events', () => {
     published.length = 0;
 
     expect((await setStatus(app, order.id, 'READY')).statusCode).toBe(409);
-    expect((await setStatus(app, crypto.randomUUID(), 'RECEIVED')).statusCode).toBe(404);
+    expect((await setStatus(app, order.id, 'RECEIVED')).statusCode).toBe(409);
+    expect((await setStatus(app, crypto.randomUUID(), 'PREPARING')).statusCode).toBe(404);
     expect((await app.inject({ method: 'POST', url: '/orders', payload: {} })).statusCode).toBe(
       400,
     );

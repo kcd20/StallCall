@@ -184,6 +184,9 @@ function routes({ store, events }: AppDeps): FastifyPluginAsyncZod {
         schema: {
           tags: ['orders'],
           summary: "Move an order to its next status (see the state machine's rules)",
+          description:
+            'For the stalls (and cancelling). PENDING_PAYMENT → RECEIVED is refused: ' +
+            'order-service makes that move itself when the checkout is paid.',
           params: OrderParamsSchema,
           body: UpdateStatusBodySchema,
           response: { 200: OrderSchema, 400: ErrorSchema, 404: ErrorSchema, 409: ErrorSchema },
@@ -197,6 +200,13 @@ function routes({ store, events }: AppDeps): FastifyPluginAsyncZod {
         // request is well-formed, but clashes with the order's current state.
         const from = order.status;
         const to = request.body.status;
+        // Only a successful payment sends an order to the stall (see
+        // payment-consumer.ts); nobody can accept an unpaid order by hand.
+        if (from === 'PENDING_PAYMENT' && to === 'RECEIVED') {
+          return reply
+            .code(409)
+            .send(conflict('This order is not paid yet; it is received once it is paid for'));
+        }
         const check = checkTransition(from, to);
         if (!check.ok) return reply.code(409).send(conflict(check.message));
 
