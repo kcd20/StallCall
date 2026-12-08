@@ -1,0 +1,121 @@
+# Render Blueprint: the four services as free web services in Singapore, each
+# built from its own Dockerfile (build context: the repo root, as in CI).
+# https://render.com/docs/blueprint-spec
+#
+# Secrets are marked `sync: false`: Render asks for them in its Dashboard and
+# they never appear in this file. You'll be asked for:
+#   DATABASE_URL       Neon's direct connection string (menu, order, payment)
+#   RABBITMQ_URL       CloudAMQP's amqps:// URL (order, payment, notification)
+#   ORDER_SERVICE_URL  order-service's public https://….onrender.com address (payment)
+#   CORS_ORIGINS       the two Cloudflare Pages addresses, comma-separated (all)
+#
+# Free web services sleep after 15 minutes without requests and take about a
+# minute to wake; the apps' WakeBanner wakes them all at once. The tables are
+# created when a service starts (see the Dockerfiles). Render tells each
+# service which port to listen on (PORT).
+#
+# A push to main deploys a service only once CI has passed, and only if it
+# touched that service, the shared package, or the dependencies.
+
+services:
+  - type: web
+    name: stallcall-menu
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: services/menu-service/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - services/menu-service/**
+        - packages/shared/**
+        - package.json
+        - package-lock.json
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+
+  - type: web
+    name: stallcall-order
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: services/order-service/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - services/order-service/**
+        - packages/shared/**
+        - package.json
+        - package-lock.json
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: RABBITMQ_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      # 15 minutes to pay, then 5 more before unpaid orders are cancelled.
+      - key: CHECKOUT_PAY_MINUTES
+        value: '15'
+      - key: CHECKOUT_EXPIRY_GRACE_MINUTES
+        value: '5'
+
+  - type: web
+    name: stallcall-payment
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: services/payment-service/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - services/payment-service/**
+        - packages/shared/**
+        - package.json
+        - package-lock.json
+    envVars:
+      - key: DATABASE_URL
+        sync: false
+      - key: RABBITMQ_URL
+        sync: false
+      # Free services can't receive private network traffic, so this is
+      # order-service's public address.
+      - key: ORDER_SERVICE_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
+      # Mock payments only: no real money moves (ADR 0002).
+      - key: PAYMENT_PROVIDER
+        value: mock
+      - key: OUTBOX_RETENTION_DAYS
+        value: '7'
+
+  - type: web
+    name: stallcall-notification
+    runtime: docker
+    plan: free
+    region: singapore
+    dockerfilePath: services/notification-service/Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    autoDeployTrigger: checksPass
+    buildFilter:
+      paths:
+        - services/notification-service/**
+        - packages/shared/**
+        - package.json
+        - package-lock.json
+    envVars:
+      - key: RABBITMQ_URL
+        sync: false
+      - key: CORS_ORIGINS
+        sync: false
