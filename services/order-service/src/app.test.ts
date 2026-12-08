@@ -35,8 +35,14 @@ function fakeStore(): OrderStore {
   }
 
   return {
-    createCheckout: async ({ customerName, totalCents, orders: stallOrders }) => {
-      const checkout = { id: crypto.randomUUID(), totalCents, createdAt: new Date().toISOString() };
+    createCheckout: async ({ customerName, totalCents, expiresAt, orders: stallOrders }) => {
+      const checkout = {
+        id: crypto.randomUUID(),
+        totalCents,
+        createdAt: new Date().toISOString(),
+        expiresAt: expiresAt.toISOString(),
+        expiredAt: null,
+      };
       checkouts.push(checkout);
       for (const order of stallOrders) addOrder({ ...order, customerName }, checkout.id);
       return withOrders(checkout);
@@ -56,14 +62,10 @@ function fakeStore(): OrderStore {
       order.status = to;
       return { ...order };
     },
-    markCheckoutPaid: async (checkoutId) => {
-      if (!checkouts.some((c) => c.id === checkoutId)) return null;
-      const moved = orders.filter(
-        (o) => o.checkoutId === checkoutId && o.status === 'PENDING_PAYMENT',
-      );
-      for (const order of moved) order.status = 'RECEIVED';
-      return moved.map((order) => ({ ...order }));
-    },
+    // The routes never call these (the payment consumer and the expiry job
+    // do), so the fake keeps them simple.
+    markCheckoutPaid: async () => ({ outcome: 'not-found' }),
+    expireCheckouts: async () => [],
   };
 }
 
@@ -331,6 +333,7 @@ describe('POST /checkouts', () => {
   }
 
   it('creates one PENDING_PAYMENT order per stall and a grand total', async () => {
+    const before = Date.now();
     const res = await checkout(validCheckout);
 
     expect(res.statusCode).toBe(201);
@@ -344,6 +347,24 @@ describe('POST /checkouts', () => {
     expect(body.orders.every((o) => o.checkoutId === body.id)).toBe(true);
     expect(body.orders.every((o) => o.customerName === 'Mei Ling')).toBe(true);
     expect(new Set(body.orders.map((o) => o.orderNumber)).size).toBe(2);
+    // To be paid within 15 minutes; not expired yet.
+    const payWithin = Date.parse(body.expiresAt) - before;
+    expect(payWithin).toBeGreaterThanOrEqual(15 * 60_000);
+    expect(payWithin).toBeLessThan(15 * 60_000 + 5_000);
+    expect(body.expiredAt).toBeNull();
+  });
+
+  it('gives customers as long to pay as configured', async () => {
+    const quick = buildApp({ store: fakeStore(), events: fakeEvents(), payWithinMinutes: 0.5 });
+    const before = Date.now();
+
+    const body = (
+      await quick.inject({ method: 'POST', url: '/checkouts', payload: validCheckout })
+    ).json() as Checkout;
+
+    expect(Date.parse(body.expiresAt) - before).toBeGreaterThanOrEqual(30_000);
+    expect(Date.parse(body.expiresAt) - before).toBeLessThan(35_000);
+    await quick.close();
   });
 
   it("puts each order in its own stall's list, linked to the checkout", async () => {

@@ -95,6 +95,11 @@ export const CheckoutSchema = z.object({
   id: z.uuid(),
   totalCents: z.int().describe('What the customer pays: the sum of its orders, in cents'),
   createdAt: z.iso.datetime().describe('UTC'),
+  expiresAt: z.iso.datetime().describe('Pay by this time (UTC), or the orders are cancelled'),
+  expiredAt: z.iso
+    .datetime()
+    .nullable()
+    .describe('When its unpaid orders were cancelled for not being paid in time; else null'),
   orders: z.array(OrderSchema).describe('One order per stall'),
 });
 

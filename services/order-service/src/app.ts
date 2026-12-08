@@ -33,7 +33,11 @@ export const SERVICE_NAME = 'order-service';
 export interface AppDeps {
   store: OrderStore;
   events: EventPublisher;
+  // How long a customer has to pay for a checkout (default 15 minutes).
+  payWithinMinutes?: number;
 }
+
+export const DEFAULT_PAY_WITHIN_MINUTES = 15;
 
 export function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
   const app = Fastify(opts);
@@ -57,7 +61,11 @@ export function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
   return app;
 }
 
-function routes({ store, events }: AppDeps): FastifyPluginAsyncZod {
+function routes({
+  store,
+  events,
+  payWithinMinutes = DEFAULT_PAY_WITHIN_MINUTES,
+}: AppDeps): FastifyPluginAsyncZod {
   const announce = (log: FastifyBaseLogger, changes: OrderStatusChanged[]) =>
     announceEvents(events, log, changes);
 
@@ -76,7 +84,8 @@ function routes({ store, events }: AppDeps): FastifyPluginAsyncZod {
           summary: 'Place orders at several stalls at once, paid for together',
           description:
             'Creates one PENDING_PAYMENT order per stall, all linked to one checkout whose ' +
-            'total is what the customer pays. Either every order is created or none is.',
+            'total is what the customer pays. Either every order is created or none is. ' +
+            'Unpaid by expiresAt, the orders are cancelled shortly after.',
           body: CreateCheckoutBodySchema,
           response: { 201: CheckoutSchema, 400: ErrorSchema },
         },
@@ -91,6 +100,7 @@ function routes({ store, events }: AppDeps): FastifyPluginAsyncZod {
           customerName,
           orders,
           totalCents: orders.reduce((sum, order) => sum + order.totalCents, 0),
+          expiresAt: new Date(Date.now() + payWithinMinutes * 60_000),
         });
 
         announce(

@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from 'vitest';
 import type { Db } from './db.js';
 import { createPrismaOrderStore, type OrderStore } from './order-store.js';
+import type { Order } from './schemas.js';
 import { createTestDb, emptyTables, hasTestDb } from './test-db.js';
 
 // These run the real Prisma store against Postgres (see test-db.ts), to check
@@ -8,6 +9,10 @@ import { createTestDb, emptyTables, hasTestDb } from './test-db.js';
 // sequence, transactions and the compare-and-set status update.
 
 const STALL = '11111111-1111-4111-8111-111111111111';
+
+// Deadlines: one still ahead, and one that has passed.
+const inAWhile = () => new Date(Date.now() + 15 * 60_000);
+const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000);
 const OTHER_STALL = '22222222-2222-4222-8222-222222222222';
 
 function item(dishName: string, unitPriceCents = 450, quantity = 1) {
@@ -33,6 +38,7 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
     const checkout = await store.createCheckout({
       customerName: 'Mei Ling',
       totalCents,
+      expiresAt: inAWhile(),
       orders: [{ stallId, items, totalCents }],
     });
     return checkout.orders[0]!;
@@ -78,6 +84,7 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
       const checkout = await store.createCheckout({
         customerName: 'Mei Ling',
         totalCents: 950,
+        expiresAt: inAWhile(),
         orders: [
           { stallId: STALL, items: [item('Chicken Rice')], totalCents: 450 },
           { stallId: OTHER_STALL, items: [item('Laksa', 500)], totalCents: 500 },
@@ -99,6 +106,7 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
       const attempt = store.createCheckout({
         customerName: 'Mei Ling',
         totalCents: 950,
+        expiresAt: inAWhile(),
         orders: [
           { stallId: STALL, items: [item('Chicken Rice')], totalCents: 450 },
           // Postgres refuses text containing a NUL byte, so this insert fails
@@ -168,43 +176,50 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
     });
   });
 
-  describe('markCheckoutPaid', () => {
-    function checkout() {
-      return store.createCheckout({
-        customerName: 'Mei Ling',
-        totalCents: 900,
-        orders: [
-          { stallId: STALL, items: [item('Chicken Rice')], totalCents: 450 },
-          { stallId: OTHER_STALL, items: [item('Laksa')], totalCents: 450 },
-        ],
-      });
-    }
+  // A two-stall checkout, unpaid, to be paid by `expiresAt`.
+  function checkout(expiresAt = inAWhile()) {
+    return store.createCheckout({
+      customerName: 'Mei Ling',
+      totalCents: 900,
+      expiresAt,
+      orders: [
+        { stallId: STALL, items: [item('Chicken Rice')], totalCents: 450 },
+        { stallId: OTHER_STALL, items: [item('Laksa')], totalCents: 450 },
+      ],
+    });
+  }
 
+  const statusesOf = async (id: string) =>
+    (await store.getCheckout(id))?.orders.map((o) => o.status);
+
+  // The orders a payment moved, or a description of why it moved none.
+  async function pay(id: string) {
+    const result = await store.markCheckoutPaid(id);
+    return result.outcome === 'paid' ? result.moved : result.outcome;
+  }
+
+  describe('markCheckoutPaid', () => {
     it("moves the checkout's unpaid orders to RECEIVED and returns them", async () => {
       const paid = await checkout();
       const other = await checkout();
 
-      const moved = await store.markCheckoutPaid(paid.id);
+      const moved = (await pay(paid.id)) as Order[];
 
-      expect(moved?.map((o) => [o.id, o.status])).toEqual(
+      expect(moved.map((o) => [o.id, o.status])).toEqual(
         paid.orders.map((o) => [o.id, 'RECEIVED']),
       );
       // Whole orders, items and all, ready to announce.
-      expect(moved?.[0]?.items).toHaveLength(1);
+      expect(moved[0]?.items).toHaveLength(1);
       // Another customer's checkout is untouched.
-      const untouched = await store.getCheckout(other.id);
-      expect(untouched?.orders.map((o) => o.status)).toEqual([
-        'PENDING_PAYMENT',
-        'PENDING_PAYMENT',
-      ]);
+      expect(await statusesOf(other.id)).toEqual(['PENDING_PAYMENT', 'PENDING_PAYMENT']);
     });
 
     it('changes nothing the second time (a duplicate event)', async () => {
       const paid = await checkout();
-      await store.markCheckoutPaid(paid.id);
+      await pay(paid.id);
       await store.updateStatus(paid.orders[0]!.id, 'RECEIVED', 'PREPARING');
 
-      expect(await store.markCheckoutPaid(paid.id)).toEqual([]);
+      expect(await pay(paid.id)).toEqual([]);
       // The stall's progress isn't undone.
       expect((await store.getOrder(paid.orders[0]!.id))?.status).toBe('PREPARING');
     });
@@ -212,26 +227,112 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
     it('moves each order once when the same payment is handled twice at once', async () => {
       const paid = await checkout();
 
-      const results = await Promise.all([
-        store.markCheckoutPaid(paid.id),
-        store.markCheckoutPaid(paid.id),
-      ]);
+      const results = await Promise.all([pay(paid.id), pay(paid.id)]);
 
-      expect(results.flatMap((moved) => moved ?? [])).toHaveLength(2);
+      expect(results.flat()).toHaveLength(2);
     });
 
     it('leaves an order that is no longer awaiting payment alone', async () => {
       const paid = await checkout();
       await store.updateStatus(paid.orders[1]!.id, 'PENDING_PAYMENT', 'CANCELLED');
 
-      const moved = await store.markCheckoutPaid(paid.id);
+      const moved = (await pay(paid.id)) as Order[];
 
-      expect(moved?.map((o) => o.id)).toEqual([paid.orders[0]!.id]);
+      expect(moved.map((o) => o.id)).toEqual([paid.orders[0]!.id]);
       expect((await store.getOrder(paid.orders[1]!.id))?.status).toBe('CANCELLED');
     });
 
-    it('returns null for a checkout that does not exist', async () => {
-      expect(await store.markCheckoutPaid(crypto.randomUUID())).toBeNull();
+    it('still sends the orders on when the deadline passed but they are not cancelled yet', async () => {
+      // Paid just in time; the event arrived during the grace period.
+      const late = await checkout(minutesAgo(1));
+
+      expect(await pay(late.id)).toHaveLength(2);
+      expect(await statusesOf(late.id)).toEqual(['RECEIVED', 'RECEIVED']);
+    });
+
+    it('says so, and changes nothing, when the checkout has already expired', async () => {
+      const expired = await checkout(minutesAgo(10));
+      await store.expireCheckouts(new Date());
+
+      expect(await pay(expired.id)).toBe('expired');
+      expect(await statusesOf(expired.id)).toEqual(['CANCELLED', 'CANCELLED']);
+    });
+
+    it('says so for a checkout that does not exist', async () => {
+      expect(await pay(crypto.randomUUID())).toBe('not-found');
+    });
+  });
+
+  describe('expireCheckouts', () => {
+    it('cancels the unpaid orders of checkouts past the cutoff and marks them expired', async () => {
+      const overdue = await checkout(minutesAgo(10));
+      const inGrace = await checkout(minutesAgo(2));
+      const payable = await checkout();
+
+      const cancelled = await store.expireCheckouts(minutesAgo(5));
+
+      expect(cancelled.map((o) => [o.id, o.status])).toEqual(
+        overdue.orders.map((o) => [o.id, 'CANCELLED']),
+      );
+      const after = await store.getCheckout(overdue.id);
+      expect(after?.expiredAt).toEqual(expect.stringMatching(/Z$/));
+      expect(after?.expiresAt).toBe(overdue.expiresAt);
+      // Still within the grace period, or not due yet: untouched.
+      for (const { id } of [inGrace, payable]) {
+        expect(await statusesOf(id)).toEqual(['PENDING_PAYMENT', 'PENDING_PAYMENT']);
+        expect((await store.getCheckout(id))?.expiredAt).toBeNull();
+      }
+    });
+
+    it('leaves paid checkouts alone, however old', async () => {
+      const paid = await checkout(minutesAgo(10));
+      await pay(paid.id);
+
+      expect(await store.expireCheckouts(new Date())).toEqual([]);
+      expect(await statusesOf(paid.id)).toEqual(['RECEIVED', 'RECEIVED']);
+      expect((await store.getCheckout(paid.id))?.expiredAt).toBeNull();
+    });
+
+    it('expires a checkout only once', async () => {
+      await checkout(minutesAgo(10));
+      await store.expireCheckouts(new Date());
+
+      expect(await store.expireCheckouts(new Date())).toEqual([]);
+    });
+
+    it('handles at most `limit` checkouts per call, oldest deadline first', async () => {
+      const newer = await checkout(minutesAgo(10));
+      const older = await checkout(minutesAgo(20));
+
+      const first = await store.expireCheckouts(new Date(), 1);
+
+      expect(first.map((o) => o.checkoutId)).toEqual([older.id, older.id]);
+      expect((await store.expireCheckouts(new Date(), 1)).map((o) => o.checkoutId)).toEqual([
+        newer.id,
+        newer.id,
+      ]);
+    });
+
+    it('never leaves a checkout half paid, half expired when both happen at once', async () => {
+      // Run the race many times. Whichever wins, the checkout ends up wholly
+      // one or the other, and the payment is told which.
+      for (let i = 0; i < 50; i++) {
+        const raced = await checkout(minutesAgo(10));
+
+        const [paid] = await Promise.all([pay(raced.id), store.expireCheckouts(new Date())]);
+
+        const after = await store.getCheckout(raced.id);
+        if (paid === 'expired') {
+          expect(after?.orders.map((o) => o.status)).toEqual(['CANCELLED', 'CANCELLED']);
+          expect(after?.expiredAt).not.toBeNull();
+        } else {
+          // Paid first: both orders moved, and the checkout is not marked expired.
+          expect(paid).toHaveLength(2);
+          expect(after?.orders.map((o) => o.status)).toEqual(['RECEIVED', 'RECEIVED']);
+          expect(after?.expiredAt).toBeNull();
+        }
+        await emptyTables(db);
+      }
     });
   });
 });

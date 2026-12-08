@@ -37,9 +37,9 @@ export async function handlePaymentMessage(
   }
   const { checkoutId, paymentId, eventId } = parsed.data;
 
-  let moved;
+  let result;
   try {
-    moved = await store.markCheckoutPaid(checkoutId);
+    result = await store.markCheckoutPaid(checkoutId);
   } catch (err) {
     // e.g. the database is restarting: put the message back and try again.
     log.error({ err, eventId, checkoutId }, 'Could not record a payment; will retry');
@@ -47,9 +47,18 @@ export async function handlePaymentMessage(
     return ConsumerStatus.REQUEUE;
   }
 
-  if (moved === null) {
+  if (result.outcome === 'not-found') {
     log.warn({ eventId, checkoutId, paymentId }, 'Payment for a checkout that does not exist');
-  } else if (moved.length === 0) {
+  } else if (result.outcome === 'expired') {
+    // The payment finished before the deadline, but its event arrived after
+    // the grace period (e.g. RabbitMQ was down for a while), and the orders
+    // were already cancelled. The customer has paid for nothing.
+    // TODO(refund): refund it. Until then, someone has to by hand.
+    log.error(
+      { eventId, checkoutId, paymentId, amountCents: parsed.data.amountCents },
+      'Payment arrived for an expired checkout; it needs a refund',
+    );
+  } else if (result.moved.length === 0) {
     // Already handled (RabbitMQ delivers at least once), or the orders have
     // since been cancelled. TODO(refund): a paid, cancelled order needs a refund.
     log.info({ eventId, checkoutId }, 'Payment needed no changes; already handled');
@@ -57,10 +66,10 @@ export async function handlePaymentMessage(
     announce(
       events,
       log,
-      moved.map((order) => orderStatusChanged(order, 'PENDING_PAYMENT')),
+      result.moved.map((order) => orderStatusChanged(order, 'PENDING_PAYMENT')),
     );
     log.info(
-      { eventId, checkoutId, paymentId, orders: moved.length },
+      { eventId, checkoutId, paymentId, orders: result.moved.length },
       'Checkout paid; orders sent to the stalls',
     );
   }

@@ -11,8 +11,19 @@ export type NewStallOrder = CreateCheckoutBody['orders'][number] & { totalCents:
 export interface NewCheckout {
   customerName: string;
   totalCents: number;
+  // Pay by this time, or the orders are cancelled.
+  expiresAt: Date;
   orders: NewStallOrder[];
 }
+
+// What happened when a checkout's payment came in.
+export type MarkPaidResult =
+  // Its unpaid orders moved to RECEIVED: these ones. Empty when there were
+  // none, e.g. the same payment was already handled.
+  | { outcome: 'paid'; moved: Order[] }
+  // Too late: the checkout had already expired and its orders were cancelled.
+  | { outcome: 'expired' }
+  | { outcome: 'not-found' };
 
 // Everything the routes need from the database. Routes depend on this
 // interface, so tests can pass an in-memory fake instead of Postgres.
@@ -29,9 +40,12 @@ export interface OrderStore {
   // isn't (someone else changed it first) or the order doesn't exist.
   updateStatus(id: string, from: OrderStatus, to: OrderStatus): Promise<Order | null>;
   // The checkout was paid: moves its orders that are still PENDING_PAYMENT to
-  // RECEIVED and returns just those. Empty when there were none (e.g. the same
-  // payment was already handled); null when no checkout has this id.
-  markCheckoutPaid(checkoutId: string): Promise<Order[] | null>;
+  // RECEIVED, unless the checkout has expired.
+  markCheckoutPaid(checkoutId: string): Promise<MarkPaidResult>;
+  // Nobody paid in time: for checkouts whose deadline passed before `cutoff`,
+  // cancels their unpaid orders and marks them expired. Returns the cancelled
+  // orders. Handles at most `limit` checkouts per call.
+  expireCheckouts(cutoff: Date, limit?: number): Promise<Order[]>;
 }
 
 const orderFields = {
@@ -67,15 +81,25 @@ function checkoutToApi<O extends { createdAt: Date; updatedAt: Date }>(row: {
   id: string;
   totalCents: number;
   createdAt: Date;
+  expiresAt: Date;
+  expiredAt: Date | null;
   orders: O[];
 }) {
-  return { ...row, createdAt: row.createdAt.toISOString(), orders: row.orders.map(toApi) };
+  return {
+    ...row,
+    createdAt: row.createdAt.toISOString(),
+    expiresAt: row.expiresAt.toISOString(),
+    expiredAt: row.expiredAt?.toISOString() ?? null,
+    orders: row.orders.map(toApi),
+  };
 }
 
 const checkoutFields = {
   id: true,
   totalCents: true,
   createdAt: true,
+  expiresAt: true,
+  expiredAt: true,
   // Order numbers are handed out in request order, so this keeps that order
   // (except across the Z999 → A001 wrap, which only affects display order).
   orders: { select: orderFields, orderBy: { orderNumber: 'asc' } },
@@ -91,7 +115,7 @@ export function createPrismaOrderStore(db: Db): OrderStore {
   }
 
   return {
-    async createCheckout({ customerName, totalCents, orders }) {
+    async createCheckout({ customerName, totalCents, expiresAt, orders }) {
       const numbers = await nextOrderNumbers(orders.length);
 
       // One nested create: Prisma runs it as a single transaction, so the
@@ -100,6 +124,7 @@ export function createPrismaOrderStore(db: Db): OrderStore {
       const row = await db.checkout.create({
         data: {
           totalCents,
+          expiresAt,
           orders: {
             create: orders.map(({ items, ...order }, i) => ({
               ...order,
@@ -154,24 +179,67 @@ export function createPrismaOrderStore(db: Db): OrderStore {
     },
 
     async markCheckoutPaid(checkoutId) {
-      // One UPDATE … WHERE status = 'PENDING_PAYMENT' … RETURNING. If the same
-      // payment is handled twice at once, Postgres lets only one of them change
-      // each row, so each order is moved (and announced) once.
-      const moved = await db.order.updateManyAndReturn({
-        where: { checkoutId, status: 'PENDING_PAYMENT' },
-        data: { status: 'RECEIVED' },
-        select: { id: true },
+      return db.$transaction(async (tx) => {
+        // Lock the checkout first, as expireCheckouts does: whichever comes
+        // first finishes before the other starts, so a checkout ends up either
+        // paid or expired, never some orders of each.
+        const [checkout] = await tx.$queryRaw<{ expired_at: Date | null }[]>`
+          SELECT expired_at FROM orders.checkouts WHERE id = ${checkoutId}::uuid FOR UPDATE`;
+        if (!checkout) return { outcome: 'not-found' as const };
+        if (checkout.expired_at) return { outcome: 'expired' as const };
+
+        // Only orders still awaiting payment: if the same payment is handled
+        // twice, the second finds none, so each order moves (and is announced) once.
+        const moved = await tx.order.updateManyAndReturn({
+          where: { checkoutId, status: 'PENDING_PAYMENT' },
+          data: { status: 'RECEIVED' },
+          select: { id: true },
+        });
+        const rows = await tx.order.findMany({
+          where: { id: { in: moved.map((o) => o.id) } },
+          select: orderFields,
+          orderBy: { orderNumber: 'asc' },
+        });
+        return { outcome: 'paid' as const, moved: rows.map(toApi) };
       });
-      if (moved.length === 0) {
-        const exists = await db.checkout.count({ where: { id: checkoutId } });
-        return exists ? [] : null;
-      }
-      const rows = await db.order.findMany({
-        where: { id: { in: moved.map((o) => o.id) } },
-        select: orderFields,
-        orderBy: { orderNumber: 'asc' },
+    },
+
+    async expireCheckouts(cutoff, limit = 100) {
+      return db.$transaction(async (tx) => {
+        // Unexpired checkouts past the cutoff that still have unpaid orders.
+        // SKIP LOCKED passes over any a payment is handling right now (it gets
+        // its turn next round, if it's still unpaid), and lets several copies
+        // of order-service run this at once without doing the same work.
+        const due = await tx.$queryRaw<{ id: string }[]>`
+          SELECT c.id FROM orders.checkouts c
+          WHERE c.expired_at IS NULL
+            AND c.expires_at < ${cutoff}
+            AND EXISTS (
+              SELECT 1 FROM orders.orders o
+              WHERE o.checkout_id = c.id AND o.status = 'PENDING_PAYMENT'
+            )
+          ORDER BY c.expires_at
+          LIMIT ${limit}
+          FOR UPDATE OF c SKIP LOCKED`;
+        if (due.length === 0) return [];
+        const ids = due.map((c) => c.id);
+
+        await tx.checkout.updateMany({
+          where: { id: { in: ids } },
+          data: { expiredAt: new Date() },
+        });
+        const cancelled = await tx.order.updateManyAndReturn({
+          where: { checkoutId: { in: ids }, status: 'PENDING_PAYMENT' },
+          data: { status: 'CANCELLED' },
+          select: { id: true },
+        });
+        const rows = await tx.order.findMany({
+          where: { id: { in: cancelled.map((o) => o.id) } },
+          select: orderFields,
+          orderBy: { orderNumber: 'asc' },
+        });
+        return rows.map(toApi);
       });
-      return rows.map(toApi);
     },
   };
 }

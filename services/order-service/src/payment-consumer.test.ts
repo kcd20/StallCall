@@ -3,6 +3,7 @@ import { ConsumerStatus } from 'rabbitmq-client';
 import { describe, expect, it, vi } from 'vitest';
 import type { EventPublisher } from './events.js';
 import { handlePaymentMessage } from './payment-consumer.js';
+import type { MarkPaidResult } from './order-store.js';
 import type { Order } from './schemas.js';
 
 const CHECKOUT = '22222222-2222-4222-8222-222222222222';
@@ -33,7 +34,7 @@ function receivedOrder(orderNumber: string): Order {
 }
 
 // The store answers `markCheckoutPaid` with `answer` (or throws it).
-function setup(answer: Order[] | null | Error) {
+function setup(answer: MarkPaidResult | Error) {
   const markCheckoutPaid = vi.fn(async () => {
     if (answer instanceof Error) throw answer;
     return answer;
@@ -53,7 +54,7 @@ function setup(answer: Order[] | null | Error) {
 describe('handlePaymentMessage', () => {
   it("sends a paid checkout's orders to the stalls and announces each one", async () => {
     const orders = [receivedOrder('A001'), receivedOrder('A002')];
-    const { handle, markCheckoutPaid, published } = setup(orders);
+    const { handle, markCheckoutPaid, published } = setup({ outcome: 'paid', moved: orders });
 
     expect(await handle(paymentSucceeded)).toBe(ConsumerStatus.ACK);
 
@@ -70,21 +71,32 @@ describe('handlePaymentMessage', () => {
   });
 
   it('acknowledges a duplicate without announcing anything again', async () => {
-    const { handle, published } = setup([]);
+    const { handle, published } = setup({ outcome: 'paid', moved: [] });
 
     expect(await handle(paymentSucceeded)).toBe(ConsumerStatus.ACK);
     expect(published).toEqual([]);
   });
 
+  it('flags a payment that arrived after its checkout expired, for a refund', async () => {
+    const { handle, published, log } = setup({ outcome: 'expired' });
+
+    expect(await handle(paymentSucceeded)).toBe(ConsumerStatus.ACK);
+    expect(published).toEqual([]);
+    expect(log.error).toHaveBeenCalledWith(
+      expect.objectContaining({ checkoutId: CHECKOUT, amountCents: 900 }),
+      'Payment arrived for an expired checkout; it needs a refund',
+    );
+  });
+
   it('acknowledges and logs a payment for a checkout that does not exist', async () => {
-    const { handle, log } = setup(null);
+    const { handle, log } = setup({ outcome: 'not-found' });
 
     expect(await handle(paymentSucceeded)).toBe(ConsumerStatus.ACK);
     expect(log.warn).toHaveBeenCalledOnce();
   });
 
   it('drops a message that breaks the contract, without touching the database', async () => {
-    const { handle, markCheckoutPaid } = setup([]);
+    const { handle, markCheckoutPaid } = setup({ outcome: 'paid', moved: [] });
 
     expect(await handle({ ...paymentSucceeded, checkoutId: undefined })).toBe(ConsumerStatus.DROP);
     expect(await handle({ ...paymentSucceeded, type: 'PaymentFailed' })).toBe(ConsumerStatus.DROP);

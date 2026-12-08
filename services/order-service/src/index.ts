@@ -1,5 +1,6 @@
 import { z } from 'zod';
-import { buildApp } from './app.js';
+import { buildApp, DEFAULT_PAY_WITHIN_MINUTES } from './app.js';
+import { createCheckoutExpiry, DEFAULT_EXPIRY_GRACE_MINUTES } from './checkout-expiry.js';
 import { createDb } from './db.js';
 import { createRabbitPublisher } from './events.js';
 import { createPrismaOrderStore } from './order-store.js';
@@ -11,6 +12,14 @@ const env = z
     HOST: z.string().default('0.0.0.0'),
     DATABASE_URL: z.string().min(1),
     RABBITMQ_URL: z.string().min(1),
+    // How long customers have to pay, and how long after that their unpaid
+    // orders are cancelled. Fractions are fine (the end-to-end test uses
+    // a few seconds).
+    CHECKOUT_PAY_MINUTES: z.coerce.number().positive().default(DEFAULT_PAY_WITHIN_MINUTES),
+    CHECKOUT_EXPIRY_GRACE_MINUTES: z.coerce
+      .number()
+      .nonnegative()
+      .default(DEFAULT_EXPIRY_GRACE_MINUTES),
   })
   .parse(process.env);
 
@@ -20,7 +29,10 @@ const events = createRabbitPublisher(env.RABBITMQ_URL, (err) =>
   app.log.error({ err }, 'RabbitMQ connection error'),
 );
 const store = createPrismaOrderStore(db);
-const app = buildApp({ store, events }, { logger: true });
+const app = buildApp(
+  { store, events, payWithinMinutes: env.CHECKOUT_PAY_MINUTES },
+  { logger: true },
+);
 // Moves a checkout's orders on when its payment succeeds.
 const payments = createPaymentConsumer(env.RABBITMQ_URL, {
   store,
@@ -28,16 +40,26 @@ const payments = createPaymentConsumer(env.RABBITMQ_URL, {
   log: app.log.child({ component: 'payment-consumer' }),
 });
 
-// Stop taking payment events first (unfinished ones go back to the queue),
-// then close the connections.
+// Cancels checkouts nobody paid for in time.
+const expiry = createCheckoutExpiry({
+  store,
+  events,
+  log: app.log.child({ component: 'checkout-expiry' }),
+  graceMinutes: env.CHECKOUT_EXPIRY_GRACE_MINUTES,
+});
+
+// Stop taking payment events and expiring checkouts first (unfinished
+// messages go back to the queue), then close the connections.
 app.addHook('onClose', async () => {
   await payments.close();
+  await expiry.stop();
   await events.close();
   await db.$disconnect();
 });
 
 try {
   await app.listen({ port: env.PORT, host: env.HOST });
+  expiry.start();
 } catch (err) {
   app.log.error(err);
   process.exit(1);

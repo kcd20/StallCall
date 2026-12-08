@@ -1,7 +1,7 @@
 import { EVENTS_EXCHANGE, type PaymentFailed, type PaymentSucceeded } from '@stallcall/shared';
 import { Connection, type Publisher } from 'rabbitmq-client';
 import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
-import type { OrderStore } from './order-store.js';
+import type { MarkPaidResult, OrderStore } from './order-store.js';
 import { createPaymentConsumer, type PaymentConsumer } from './payment-consumer.js';
 
 // Runs the real consumer against a real RabbitMQ. The database is a fake: the
@@ -23,6 +23,9 @@ function succeeded(): PaymentSucceeded {
 }
 
 const quietLog = { info: () => {}, warn: () => {}, error: () => {} };
+
+// What the store says for a payment that needed no changes.
+const paidNothing: MarkPaidResult = { outcome: 'paid', moved: [] };
 
 async function eventually(check: () => boolean, ms = 3_000) {
   for (let waited = 0; waited < ms; waited += 20) {
@@ -78,7 +81,7 @@ describe.skipIf(!url)('payment consumer (real broker)', () => {
 
   it('hands PaymentSucceeded to the store, and ignores PaymentFailed', async () => {
     queue = `test.payments.${crypto.randomUUID()}`;
-    const markCheckoutPaid = vi.fn(async () => []);
+    const markCheckoutPaid = vi.fn(async () => paidNothing);
     await start(markCheckoutPaid);
     const paid = succeeded();
     const declined: PaymentFailed = {
@@ -97,7 +100,7 @@ describe.skipIf(!url)('payment consumer (real broker)', () => {
 
   it('keeps payments sent while order-service is stopped, and handles them when it is back', async () => {
     queue = `test.payments.${crypto.randomUUID()}`;
-    await start(vi.fn(async () => []));
+    await start(vi.fn(async () => paidNothing));
     await consumer!.close();
     consumer = undefined;
 
@@ -105,7 +108,7 @@ describe.skipIf(!url)('payment consumer (real broker)', () => {
     const paid = succeeded();
     await send(paid);
 
-    const markCheckoutPaid = vi.fn(async () => []);
+    const markCheckoutPaid = vi.fn(async () => paidNothing);
     await start(markCheckoutPaid);
 
     await eventually(() => markCheckoutPaid.mock.calls.length > 0);
@@ -117,7 +120,7 @@ describe.skipIf(!url)('payment consumer (real broker)', () => {
     const markCheckoutPaid = vi
       .fn<OrderStore['markCheckoutPaid']>()
       .mockRejectedValueOnce(new Error('database is restarting'))
-      .mockResolvedValue([]);
+      .mockResolvedValue(paidNothing);
     await start(markCheckoutPaid);
 
     await send(succeeded());

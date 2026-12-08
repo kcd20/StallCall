@@ -26,12 +26,20 @@ enum OrderStatus {
 // One customer paying once for orders from several stalls. Each stall still
 // gets its own Order, so each stall's queue only ever sees its own dishes.
 model Checkout {
-  id         String   @id @default(uuid()) @db.Uuid
+  id         String    @id @default(uuid()) @db.Uuid
   // Sum of its orders' totals: what the customer pays. SGD, integer cents.
-  totalCents Int      @map("total_cents")
-  createdAt  DateTime @default(now()) @map("created_at") @db.Timestamptz(3)
+  totalCents Int       @map("total_cents")
+  createdAt  DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  // Pay by this time (CHECKOUT_PAY_MINUTES after placing). payment-service
+  // refuses payments after it.
+  expiresAt  DateTime  @map("expires_at") @db.Timestamptz(3)
+  // When order-service cancelled its unpaid orders because nobody paid (a
+  // grace period after expiresAt); null while it's paid or still payable.
+  expiredAt  DateTime? @map("expired_at") @db.Timestamptz(3)
   orders     Order[]
 
+  // Serves the expiry job's "unexpired checkouts past their deadline".
+  @@index([expiresAt])
   @@map("checkouts")
   @@schema("orders")
 }
