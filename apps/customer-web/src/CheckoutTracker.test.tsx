@@ -54,12 +54,51 @@ describe('CheckoutTracker', () => {
     renderApp(`/checkouts/${CHECKOUT_ID}`);
 
     const payment = await screen.findByRole('region', { name: 'Payment' });
-    expect(payment).toHaveTextContent('Not paid yet. Your orders go to the stalls once you pay.');
+    expect(payment).toHaveTextContent(
+      'Not paid yet. Pay by 5:42 pm and your orders go to the stalls.',
+    );
     expect(within(payment).getByRole('link', { name: 'Pay S$20.50' })).toHaveAttribute(
       'href',
       `/checkouts/${CHECKOUT_ID}/pay`,
     );
     expect(screen.queryByText(/Collect each order/)).not.toBeInTheDocument();
+  });
+
+  it('says when the orders were not paid in time, and offers to order again', async () => {
+    mockFetch({
+      [CHECKOUT_URL]: () =>
+        jsonResponse({
+          ...makeCheckout(['CANCELLED', 'CANCELLED']),
+          expiredAt: '2099-01-01T09:47:00.000Z',
+        }),
+      [STALLS_URL]: serveStalls,
+    });
+
+    renderApp(`/checkouts/${CHECKOUT_ID}`);
+
+    const payment = await screen.findByRole('region', { name: 'Payment' });
+    expect(payment).toHaveTextContent(
+      'Not paid in time. These orders weren’t paid for by 5:42 pm, so they won’t go to the stalls. You haven’t been charged.',
+    );
+    expect(within(payment).getByRole('link', { name: 'Order again' })).toHaveAttribute('href', '/');
+    expect(screen.queryByRole('link', { name: /^Pay/ })).not.toBeInTheDocument();
+    expect(screen.queryByText(/Collect each order/)).not.toBeInTheDocument();
+  });
+
+  it('stops offering to pay once the deadline has passed, before the orders are cancelled', async () => {
+    mockFetch({
+      [CHECKOUT_URL]: () =>
+        jsonResponse({
+          ...makeCheckout(['PENDING_PAYMENT', 'PENDING_PAYMENT']),
+          expiresAt: '2026-01-01T09:42:00.000Z',
+        }),
+      [STALLS_URL]: serveStalls,
+    });
+
+    renderApp(`/checkouts/${CHECKOUT_ID}`);
+
+    expect(await screen.findByText(/Not paid in time\./)).toBeInTheDocument();
+    expect(screen.queryByRole('link', { name: /^Pay/ })).not.toBeInTheDocument();
   });
 
   it('stops asking for payment once the orders are paid', async () => {

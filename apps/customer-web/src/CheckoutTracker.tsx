@@ -11,11 +11,13 @@ import {
   type Stall,
 } from './api.ts';
 import { BackLink } from './BackLink.tsx';
+import { formatTime, isPastDeadline } from './deadline.ts';
 import { Message } from './Message.tsx';
 import { formatPrice } from './money.ts';
 import { OfflineBanner } from './OfflineBanner.tsx';
 import { checkoutPollInterval, isFinal } from './order-progress.ts';
 import { useLiveStream } from './useLiveStream.ts';
+import { useNow } from './useNow.ts';
 import styles from './CheckoutTracker.module.css';
 
 // Follows every stall's order from one checkout, at /checkouts/:checkoutId.
@@ -26,6 +28,8 @@ export function CheckoutTracker() {
   const queryKey = ['checkout', checkoutId];
   // Set by the Pay screen: the payment went through just now.
   const justPaid = (useLocation().state as { justPaid?: boolean } | null)?.justPaid === true;
+  // Ticks, so the Pay button goes away when the deadline passes.
+  const now = useNow(15_000);
 
   // Listen for changes until every order is final. The latest checkout comes
   // from the query cache, since the query below needs `streaming` to pick its pace.
@@ -82,9 +86,12 @@ export function CheckoutTracker() {
     );
   }
 
-  const { orders, totalCents } = checkout.data;
+  const { orders, totalCents, expiresAt, expiredAt } = checkout.data;
   const readyCount = orders.filter((order) => order.status === 'READY').length;
   const unpaid = orders.some((order) => order.status === 'PENDING_PAYMENT');
+  // Not paid in time: cancelled already, or about to be. (Unless the customer
+  // has just paid, just in time: then the orders are on their way.)
+  const tooLate = expiredAt !== null || (unpaid && !justPaid && isPastDeadline(checkout.data, now));
   const findStall = (id: string) => stalls.data?.find((stall) => stall.id === id);
 
   return (
@@ -104,22 +111,33 @@ export function CheckoutTracker() {
         </div>
       </header>
 
-      {unpaid && justPaid && (
+      {tooLate && (
+        <section className={styles.unpaid} aria-label="Payment">
+          <p>
+            <b>Not paid in time.</b> These orders weren’t paid for by {formatTime(expiresAt)}, so
+            they won’t go to the stalls. You haven’t been charged.
+          </p>
+          <Link to="/" className={styles.payLink}>
+            Order again
+          </Link>
+        </section>
+      )}
+      {!tooLate && unpaid && justPaid && (
         <p className={styles.summary} role="status">
           Payment received. Sending your orders to the stalls…
         </p>
       )}
-      {unpaid && !justPaid && (
+      {!tooLate && unpaid && !justPaid && (
         <section className={styles.unpaid} aria-label="Payment">
           <p>
-            <b>Not paid yet.</b> Your orders go to the stalls once you pay.
+            <b>Not paid yet.</b> Pay by {formatTime(expiresAt)} and your orders go to the stalls.
           </p>
           <Link to={`/checkouts/${checkoutId}/pay`} className={styles.payLink}>
             <span>Pay</span> <span className={styles.payAmount}>{formatPrice(totalCents)}</span>
           </Link>
         </section>
       )}
-      {!unpaid && (
+      {!tooLate && !unpaid && (
         <p className={styles.summary} aria-live="polite">
           {readyCount > 0
             ? `${readyCount} of ${orders.length} ready to collect`

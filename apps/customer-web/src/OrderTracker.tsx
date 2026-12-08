@@ -4,6 +4,7 @@ import { Button, StatusPill } from '@stallcall/ui';
 import { Link, useParams } from 'react-router';
 import {
   ApiError,
+  fetchCheckout,
   fetchOrder,
   fetchStall,
   orderStreamUrl,
@@ -47,6 +48,13 @@ export function OrderTracker() {
     queryFn: () => fetchStall(stallId!),
     enabled: stallId !== undefined, // wait until we know which stall
   });
+  // For a cancelled order: was it the stall, or was it not paid in time?
+  const checkoutId = order.data?.checkoutId;
+  const checkout = useQuery({
+    queryKey: ['checkout', checkoutId],
+    queryFn: () => fetchCheckout(checkoutId!),
+    enabled: order.data?.status === 'CANCELLED' && !!checkoutId,
+  });
 
   if (order.isPending) {
     return (
@@ -85,6 +93,7 @@ export function OrderTracker() {
     <Tracker
       order={order.data}
       stall={stall.data}
+      expired={!!checkout.data?.expiredAt}
       offline={offline}
       updatedAt={order.dataUpdatedAt}
     />
@@ -94,12 +103,19 @@ export function OrderTracker() {
 interface TrackerProps {
   order: Order;
   stall: StallDetail | undefined; // still loading, or menu-service is down
+  expired: boolean; // cancelled because nobody paid in time
   offline: boolean;
   updatedAt: number; // when `order` last came back from the server
 }
 
-function Tracker({ order, stall, offline, updatedAt }: TrackerProps) {
-  const headline = describe(order.status, stall);
+function Tracker({ order, stall, expired, offline, updatedAt }: TrackerProps) {
+  const headline = expired
+    ? {
+        eyebrow: 'This order was',
+        big: 'Not paid in time',
+        sub: 'It was cancelled, and you haven’t been charged.',
+      }
+    : describe(order.status, stall);
 
   return (
     <div className={styles.tracker}>

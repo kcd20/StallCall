@@ -6,6 +6,8 @@ export const STALL_ID = '6f1c2a4e-0000-4000-8000-000000000001';
 export const ORDER_ID = '6f1c2a4e-0000-4000-8000-0000000000f1';
 export const LAKSA_STALL_ID = '6f1c2a4e-0000-4000-8000-000000000002';
 export const CHECKOUT_ID = '6f1c2a4e-0000-4000-8000-0000000000c1';
+// A pay-by time far in the future: 5:42 pm, Singapore time.
+export const PAY_BY = '2099-01-01T09:42:00.000Z';
 export const PAYMENT_ID = '6f1c2a4e-0000-4000-8000-0000000000a1';
 
 export function makeDish(overrides: Partial<Dish> = {}): Dish {
@@ -127,6 +129,8 @@ export function makeCheckout(
     id: CHECKOUT_ID,
     totalCents: 2050,
     createdAt: '2026-12-07T04:12:00.000Z',
+    expiresAt: PAY_BY,
+    expiredAt: null,
     orders: [rice, laksa],
   };
 }
@@ -141,6 +145,7 @@ export function makePayment(overrides: Partial<Payment> = {}): Payment {
     currency: 'SGD',
     status: 'PENDING',
     failureReason: null,
+    expiresAt: PAY_BY,
     createdAt: '2026-12-07T04:12:01.000Z',
     updatedAt: '2026-12-07T04:12:01.000Z',
     ...overrides,

@@ -10,8 +10,10 @@ import {
   type Payment,
 } from './api.ts';
 import { BackLink } from './BackLink.tsx';
+import { formatTime, isPastDeadline } from './deadline.ts';
 import { Message } from './Message.tsx';
 import { formatPrice } from './money.ts';
+import { useNow } from './useNow.ts';
 import styles from './PayScreen.module.css';
 
 // Pays for a checkout, at /checkouts/:checkoutId/pay. With the mock provider
@@ -21,6 +23,8 @@ export function PayScreen() {
   const { checkoutId = '' } = useParams();
   const navigate = useNavigate();
   const trackerUrl = `/checkouts/${checkoutId}`;
+  // Ticks, so the screen notices the deadline passing while it's open.
+  const now = useNow(5_000);
 
   // Starting is safe to repeat: payment-service hands back the checkout's
   // pending payment if it has one. So it runs as a query (once per visit),
@@ -56,6 +60,12 @@ export function PayScreen() {
     void started.refetch();
   }
 
+  // Too late: the deadline passed (payment-service refuses to start), or
+  // the orders have already been cancelled for it.
+  if (checkout.data && isPastDeadline(checkout.data, now) && finish.data?.status !== 'SUCCEEDED') {
+    return <TooLate expiresAt={checkout.data.expiresAt} />;
+  }
+
   if (started.isPending) {
     return (
       <p role="status" className={styles.loading}>
@@ -72,6 +82,14 @@ export function PayScreen() {
           <p>Check the link, or ask the stalls.</p>
           <BackLink to="/" label="Back to stalls" />
         </Message>
+      );
+    }
+    // The checkout says whether it's simply too late (above); wait for it.
+    if (error?.status === 409 && checkout.isPending) {
+      return (
+        <p role="status" className={styles.loading}>
+          Getting your payment ready…
+        </p>
       );
     }
     // Already paid, or an order was cancelled so the total no longer holds.
@@ -97,6 +115,14 @@ export function PayScreen() {
 
   // The latest word on this attempt: the answer to Pay/Decline once there is one.
   const payment = finish.data ?? started.data;
+  // payment-service failed it for being finished after the deadline
+  // ("Checkout expired"): trying again would be refused.
+  if (
+    payment.status === 'FAILED' &&
+    Date.parse(payment.updatedAt) >= Date.parse(payment.expiresAt)
+  ) {
+    return <TooLate expiresAt={payment.expiresAt} />;
+  }
   const declined = payment.status === 'FAILED';
   const amount = formatPrice(payment.amountCents);
   const busy = finish.isPending || started.isFetching;
@@ -108,7 +134,7 @@ export function PayScreen() {
         <BackLink to={trackerUrl} label="Your orders" />
         <div>
           <h1>Pay</h1>
-          <p>Your orders go to the stalls once you pay.</p>
+          <p>Pay by {formatTime(payment.expiresAt)}. Your orders go to the stalls once you pay.</p>
         </div>
       </header>
 
@@ -168,6 +194,22 @@ export function PayScreen() {
         </>
       )}
     </div>
+  );
+}
+
+// The deadline has passed: nothing was charged, and the orders won't go to
+// the stalls. The cart is empty by now, so start again from the stalls.
+function TooLate({ expiresAt }: { expiresAt: string }) {
+  return (
+    <Message title="Too late to pay">
+      <p>
+        These orders weren’t paid for by {formatTime(expiresAt)}, so they won’t go to the stalls.
+        You haven’t been charged.
+      </p>
+      <Link to="/" className={styles.textLink}>
+        Order again
+      </Link>
+    </Message>
   );
 }
 

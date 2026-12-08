@@ -1,6 +1,6 @@
 import { act, screen, within } from '@testing-library/react';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { CHECKOUT_ID, makeOrder, makeStall, ORDER_ID, STALL_ID } from './fixtures.ts';
+import { CHECKOUT_ID, makeCheckout, makeOrder, makeStall, ORDER_ID, STALL_ID } from './fixtures.ts';
 import { LIVE_POLL_INTERVAL_MS, POLL_INTERVAL_MS } from './order-progress.ts';
 import { FakeEventSource, jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
 
@@ -62,6 +62,21 @@ describe('OrderTracker', () => {
       'href',
       `/checkouts/${CHECKOUT_ID}/pay`,
     );
+  });
+
+  it('says when an order was cancelled for not being paid in time', async () => {
+    mockFetch({
+      [ORDER_URL]: () => jsonResponse(makeOrder({ status: 'CANCELLED', checkoutId: CHECKOUT_ID })),
+      [STALL_URL]: () => jsonResponse(makeStall()),
+      [`/api/order/checkouts/${CHECKOUT_ID}`]: () =>
+        jsonResponse({ ...makeCheckout(), expiredAt: '2099-01-01T09:47:00.000Z' }),
+    });
+
+    renderApp(`/orders/${ORDER_ID}`);
+
+    const card = await screen.findByRole('region', { name: 'Order status' });
+    expect(await within(card).findByText('Not paid in time')).toBeInTheDocument();
+    expect(card).toHaveTextContent('you haven’t been charged');
   });
 
   it('marks how far along the order is', async () => {

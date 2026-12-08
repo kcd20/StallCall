@@ -67,6 +67,11 @@
   text-decoration: none;
 }
 
+/* "Order again" has no amount beside it. */
+.payLink:not(:has(span)) {
+  justify-content: center;
+}
+
 .payLink:focus-visible {
   outline: 3px solid var(--color-accent);
   outline-offset: 3px;

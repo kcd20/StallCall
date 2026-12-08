@@ -70,6 +70,8 @@ export interface Checkout {
   id: string;
   totalCents: number; // what the customer pays: the sum of its orders
   createdAt: string;
+  expiresAt: string; // pay by this time, or the orders are cancelled
+  expiredAt: string | null; // when they were cancelled for not being paid in time
   orders: Order[]; // one per stall
 }
 
@@ -82,7 +84,8 @@ export interface Payment {
   amountCents: number; // the checkout's total, from order-service
   currency: 'SGD';
   status: 'PENDING' | 'SUCCEEDED' | 'FAILED';
-  failureReason: string | null; // e.g. "Card declined"
+  failureReason: string | null; // e.g. "Card declined" or "Checkout expired"
+  expiresAt: string; // finish by this time (the checkout's), or it fails
   createdAt: string;
   updatedAt: string;
 }
