@@ -27,6 +27,9 @@ export interface AppDeps {
   store: PaymentStore;
   orders: OrderClient;
   provider: PaymentProvider;
+  // The outbox relay: told when an event has just been saved, so it sends it
+  // now rather than on its next round.
+  outbox: { nudge(): void };
 }
 
 export function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
@@ -62,7 +65,7 @@ export function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
   return app;
 }
 
-function routes({ store, orders, provider }: AppDeps): FastifyPluginAsyncZod {
+function routes({ store, orders, provider, outbox }: AppDeps): FastifyPluginAsyncZod {
   return async (app) => {
     app.get(
       '/health',
@@ -168,7 +171,10 @@ function routes({ store, orders, provider }: AppDeps): FastifyPluginAsyncZod {
               : ({ status: 'FAILED', reason: MOCK_DECLINE_REASON } as const);
 
           const finished = await store.complete(id, result);
-          if (finished) return finished;
+          if (finished) {
+            outbox.nudge();
+            return finished;
+          }
 
           const payment = await store.get(id);
           if (!payment) return reply.code(404).send(notFound('Payment not found'));

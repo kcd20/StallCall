@@ -1,5 +1,5 @@
 import type { OrderStatus } from '@stallcall/shared';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { buildApp } from './app.js';
 import { paymentEvent, type PaymentEvent } from './events.js';
 import { OrderServiceError, type OrderClient } from './order-client.js';
@@ -68,14 +68,16 @@ function fakeOrders(statuses: OrderStatus[] = ['PENDING_PAYMENT', 'PENDING_PAYME
 
 function setup(deps: { store?: PaymentStore; orders?: OrderClient } = {}) {
   const store = deps.store ?? fakeStore();
+  const outbox = { nudge: vi.fn() };
   const app = buildApp({
     store,
     orders: deps.orders ?? fakeOrders(),
     provider: getPaymentProvider('mock'),
+    outbox,
   });
   const pay = (payload: object = { checkoutId: CHECKOUT }) =>
     app.inject({ method: 'POST', url: '/payments', payload });
-  return { app, store, pay };
+  return { app, store, outbox, pay };
 }
 
 describe('GET /health', () => {
@@ -241,15 +243,15 @@ describe('GET /payments/:id', () => {
 
 describe('POST /payments/:id/mock-result', () => {
   async function started() {
-    const { app, store, pay } = setup();
+    const { app, store, outbox, pay } = setup();
     const payment = (await pay()).json() as Payment;
     const finish = (outcome: string, id = payment.id) =>
       app.inject({ method: 'POST', url: `/payments/${id}/mock-result`, payload: { outcome } });
-    return { app, store: store as ReturnType<typeof fakeStore>, payment, finish };
+    return { app, store: store as ReturnType<typeof fakeStore>, outbox, payment, finish };
   }
 
   it('marks the payment paid and queues PaymentSucceeded for sending', async () => {
-    const { app, store, payment, finish } = await started();
+    const { app, store, outbox, payment, finish } = await started();
 
     const res = await finish('pay');
 
@@ -264,6 +266,8 @@ describe('POST /payments/:id/mock-result', () => {
         currency: 'SGD',
       }),
     ]);
+    // The relay is told to send it now, not on its next round.
+    expect(outbox.nudge).toHaveBeenCalledOnce();
     await app.close();
   });
 
@@ -280,7 +284,7 @@ describe('POST /payments/:id/mock-result', () => {
   });
 
   it('refuses to finish a payment twice, and queues nothing more', async () => {
-    const { app, store, finish } = await started();
+    const { app, store, outbox, finish } = await started();
     await finish('pay');
 
     const again = await finish('decline');
@@ -288,6 +292,7 @@ describe('POST /payments/:id/mock-result', () => {
     expect(again.statusCode).toBe(409);
     expect(again.json().message).toBe('This payment has already succeeded');
     expect(store.outbox).toHaveLength(1);
+    expect(outbox.nudge).toHaveBeenCalledOnce();
     await app.close();
   });
 
@@ -304,6 +309,7 @@ describe('POST /payments/:id/mock-result', () => {
       store: fakeStore(),
       orders: fakeOrders(),
       provider: getPaymentProvider('stripe'),
+      outbox: { nudge: vi.fn() },
     });
 
     const res = await app.inject({
