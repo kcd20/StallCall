@@ -1,5 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { OrderStatusChangedSchema, StallCallEventSchema } from './events.js';
+import {
+  OrderStatusChangedSchema,
+  PaymentFailedSchema,
+  PaymentSucceededSchema,
+  StallCallEventSchema,
+} from './events.js';
 
 const placed = {
   type: 'OrderStatusChanged',
@@ -40,5 +45,42 @@ describe('OrderStatusChanged', () => {
 
   it('is picked out of the event union by its type', () => {
     expect(StallCallEventSchema.parse(placed).type).toBe('OrderStatusChanged');
+  });
+});
+
+const paid = {
+  type: 'PaymentSucceeded',
+  eventId: '4a7d2e3f-9b5c-4d6e-8f7a-8b9c0d1e2f3a',
+  occurredAt: '2026-12-08T04:31:00.000Z',
+  checkoutId: '22222222-2222-4222-8222-222222222222',
+  paymentId: 'mock_5b8e3f4a-0c6d-4e7f-9a8b-9c0d1e2f3a4b',
+  amountCents: 2050,
+  currency: 'SGD',
+} as const;
+
+describe('payment events', () => {
+  it('accepts a successful payment for a checkout', () => {
+    expect(PaymentSucceededSchema.parse(paid)).toEqual(paid);
+    expect(StallCallEventSchema.parse(paid).type).toBe('PaymentSucceeded');
+  });
+
+  it('accepts a declined payment with a reason', () => {
+    const declined = { ...paid, type: 'PaymentFailed', reason: 'Card declined' };
+    expect(PaymentFailedSchema.parse(declined)).toEqual(declined);
+  });
+
+  it('requires a reason when a payment fails', () => {
+    expect(PaymentFailedSchema.safeParse({ ...paid, type: 'PaymentFailed' }).success).toBe(false);
+  });
+
+  it('names the checkout, not an order', () => {
+    const { checkoutId, ...withoutCheckout } = paid;
+    expect(PaymentSucceededSchema.safeParse(withoutCheckout).success).toBe(false);
+  });
+
+  it('only charges positive whole cents in SGD', () => {
+    for (const bad of [{ amountCents: 0 }, { amountCents: 20.5 }, { currency: 'USD' }]) {
+      expect(PaymentSucceededSchema.safeParse({ ...paid, ...bad }).success).toBe(false);
+    }
   });
 });
