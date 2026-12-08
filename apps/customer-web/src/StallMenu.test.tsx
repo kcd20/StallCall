@@ -42,6 +42,22 @@ describe('StallMenu', () => {
     expect(orderBar()).toHaveAttribute('href', '/order');
   });
 
+  it('keeps the order when the app is closed and opened again', async () => {
+    serveStall(makeStall());
+    const user = userEvent.setup();
+    const { unmount } = renderApp(`/stalls/${STALL_ID}`);
+    await user.click(await screen.findByRole('button', { name: 'Add Steamed Chicken Rice' }));
+    await user.click(screen.getByRole('button', { name: 'Add Oyster Sauce Kailan' }));
+
+    // Closed, then opened again: a fresh app, with only what the device saved.
+    unmount();
+    renderApp(`/stalls/${STALL_ID}`);
+
+    expect(await screen.findByRole('link', { name: /^View order/ })).toHaveAccessibleName(
+      'View order, 2 items, S$9.50',
+    );
+  });
+
   it('turns + into a stepper showing the quantity once a dish is in the order', async () => {
     serveStall(makeStall());
     const user = userEvent.setup();

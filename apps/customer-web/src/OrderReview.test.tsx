@@ -192,6 +192,8 @@ describe('OrderReview', () => {
     // Back on the stall list, with no order bar.
     await screen.findByRole('heading', { name: 'Maxwell Food Centre' });
     expect(screen.queryByRole('link', { name: /^View order/ })).not.toBeInTheDocument();
+    // Nor is the placed order's cart still saved on the device.
+    expect(localStorage.getItem('stallcall.cart')).toBeNull();
   });
 
   it('keeps the order and explains when placing it fails', async () => {
