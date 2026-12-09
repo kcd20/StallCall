@@ -143,6 +143,25 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
     });
   });
 
+  describe('listStallOrders since', () => {
+    it('leaves out orders placed before the cutoff, alone or with a status filter', async () => {
+      const old = await placeOrder();
+      await db.order.update({
+        where: { id: old.id },
+        data: { createdAt: new Date(Date.now() - 4 * 60 * 60_000) },
+      });
+      const recent = await placeOrder();
+      const threeHoursAgo = new Date(Date.now() - 3 * 60 * 60_000);
+
+      const all = await store.listStallOrders(STALL, undefined, threeHoursAgo);
+      expect(all.map((o) => o.id)).toEqual([recent.id]);
+      const pending = await store.listStallOrders(STALL, 'PENDING_PAYMENT', threeHoursAgo);
+      expect(pending.map((o) => o.id)).toEqual([recent.id]);
+      // Without a cutoff, both.
+      expect((await store.listStallOrders(STALL)).map((o) => o.id)).toEqual([recent.id, old.id]);
+    });
+  });
+
   describe('updateStatus', () => {
     it('changes the status and bumps updatedAt', async () => {
       const order = await placeOrder();

@@ -419,6 +419,9 @@ Smaller choices worth a look:
   `UPDATE … WHERE status = 'PENDING_PAYMENT' … RETURNING`, so a duplicate event moves nothing.
 - **Compare-and-set status changes:** `UPDATE … WHERE id = ? AND status = <the status read>`,
   and a lost race is a `409`, not a silent overwrite.
+- **A board is a view, not a clean-up:** a stall's board lists only orders placed in the last 3
+  hours (`BOARD_WINDOW_HOURS`). Older unfinished orders, long since collected or abandoned, drop
+  off it; nothing is deleted, and customers' links keep working.
 - **Dependency injection without a framework:** each service's `buildApp(deps)` takes its store,
   clients and publisher, which makes the routes trivially testable.
 - **Contract checks at both ends:** events are validated against the shared Zod schemas when

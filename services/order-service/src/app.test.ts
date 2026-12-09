@@ -1,4 +1,4 @@
-import { afterAll, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, describe, expect, it, vi } from 'vitest';
 import { OrderStatusChangedSchema, type OrderStatusChanged } from '@stallcall/shared';
 import { buildApp } from './app.js';
 import type { EventPublisher } from './events.js';
@@ -54,9 +54,14 @@ function fakeStore(): OrderStore {
       return checkout ? withOrders(checkout) : null;
     },
     getOrder: async (id) => orders.find((order) => order.id === id) ?? null,
-    listStallOrders: async (stallId, status) =>
+    listStallOrders: async (stallId, status, since) =>
       orders
-        .filter((order) => order.stallId === stallId && (!status || order.status === status))
+        .filter(
+          (order) =>
+            order.stallId === stallId &&
+            (!status || order.status === status) &&
+            (!since || Date.parse(order.createdAt) >= since.getTime()),
+        )
         .reverse(), // newest first: later orders were pushed later
     updateStatus: async (id, from, to) => {
       const order = orders.find((o) => o.id === id);
@@ -838,6 +843,52 @@ describe('POST /checkouts checks the menu', () => {
     expect(res.statusCode).toBe(503);
     expect(res.json().message).toMatch(/try again shortly/);
     expect(await savedOrders()).toEqual([]);
+    await app.close();
+  });
+});
+
+describe("a stall's board shows recent orders only", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  // Places an order `hoursAgo` hours in the past, by moving only the clock.
+  async function placeHoursAgo(app: App, hoursAgo: number) {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() - hoursAgo * 60 * 60_000);
+    const order = await placeOrder(app);
+    vi.useRealTimers();
+    return order;
+  }
+
+  const board = async (app: App) =>
+    (await app.inject({ method: 'GET', url: `/stalls/${STALL_ID}/orders` })).json()
+      .orders as Order[];
+
+  it('leaves out orders placed more than 3 hours ago, but keeps them', async () => {
+    const app = buildApp({ menu: fakeMenu(), store: fakeStore(), events: fakeEvents() });
+    const yesterday = await placeHoursAgo(app, 20);
+    const earlier = await placeHoursAgo(app, 2);
+    const now = await placeOrder(app);
+
+    expect((await board(app)).map((o) => o.id)).toEqual([now.id, earlier.id]);
+    // Only off the board: the order itself still exists.
+    const old = await app.inject({ method: 'GET', url: `/orders/${yesterday.id}` });
+    expect(old.statusCode).toBe(200);
+    await app.close();
+  });
+
+  it('looks back as far as configured', async () => {
+    const app = buildApp({
+      menu: fakeMenu(),
+      store: fakeStore(),
+      events: fakeEvents(),
+      boardWindowHours: 1,
+    });
+    await placeHoursAgo(app, 2);
+    const now = await placeOrder(app);
+
+    expect((await board(app)).map((o) => o.id)).toEqual([now.id]);
     await app.close();
   });
 });

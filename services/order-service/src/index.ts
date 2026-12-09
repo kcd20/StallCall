@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { buildApp, DEFAULT_PAY_WITHIN_MINUTES } from './app.js';
+import { buildApp, DEFAULT_BOARD_WINDOW_HOURS, DEFAULT_PAY_WITHIN_MINUTES } from './app.js';
 import { createCheckoutExpiry, DEFAULT_EXPIRY_GRACE_MINUTES } from './checkout-expiry.js';
 import { createDb } from './db.js';
 import { createRabbitPublisher } from './events.js';
@@ -19,6 +19,8 @@ const env = z
     // orders are cancelled. Fractions are fine (the end-to-end test uses
     // a few seconds).
     CHECKOUT_PAY_MINUTES: z.coerce.number().positive().default(DEFAULT_PAY_WITHIN_MINUTES),
+    // How far back a stall's board looks for orders.
+    BOARD_WINDOW_HOURS: z.coerce.number().positive().default(DEFAULT_BOARD_WINDOW_HOURS),
     CHECKOUT_EXPIRY_GRACE_MINUTES: z.coerce
       .number()
       .nonnegative()
@@ -49,6 +51,7 @@ const app = buildApp(
     events,
     menu: createMenuClient(env.MENU_SERVICE_URL),
     payWithinMinutes: env.CHECKOUT_PAY_MINUTES,
+    boardWindowHours: env.BOARD_WINDOW_HOURS,
     corsOrigins: env.CORS_ORIGINS,
   },
   { logger: true },

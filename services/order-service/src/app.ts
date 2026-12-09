@@ -41,9 +41,13 @@ export interface AppDeps {
   menu: MenuClient;
   // How long a customer has to pay for a checkout (default 15 minutes).
   payWithinMinutes?: number;
+  // How far back a stall's board looks (default 3 hours). Older unfinished
+  // orders were long since collected or abandoned, so they leave the board.
+  boardWindowHours?: number;
 }
 
 export const DEFAULT_PAY_WITHIN_MINUTES = 15;
+export const DEFAULT_BOARD_WINDOW_HOURS = 3;
 
 export function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
   const app = Fastify(opts);
@@ -95,6 +99,7 @@ function routes({
   events,
   menu,
   payWithinMinutes = DEFAULT_PAY_WITHIN_MINUTES,
+  boardWindowHours = DEFAULT_BOARD_WINDOW_HOURS,
 }: AppDeps): FastifyPluginAsyncZod {
   const announce = (log: FastifyBaseLogger, changes: OrderStatusChanged[]) =>
     announceEvents(events, log, changes);
@@ -199,14 +204,21 @@ function routes({
       {
         schema: {
           tags: ['orders'],
-          summary: "A stall's orders, newest first, optionally filtered by status",
+          summary: "A stall's recent orders, newest first, optionally filtered by status",
+          description:
+            'Only orders placed in the last few hours (BOARD_WINDOW_HOURS, default 3): this is ' +
+            "what a stall's board shows. Older ones still exist and can be fetched one by one.",
           params: StallOrdersParamsSchema,
           querystring: StallOrdersQuerySchema,
           response: { 200: OrderListSchema, 400: ErrorSchema },
         },
       },
       async (request) => ({
-        orders: await store.listStallOrders(request.params.stallId, request.query.status),
+        orders: await store.listStallOrders(
+          request.params.stallId,
+          request.query.status,
+          new Date(Date.now() - boardWindowHours * 60 * 60_000),
+        ),
       }),
     );
 
