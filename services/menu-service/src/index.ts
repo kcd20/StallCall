@@ -19,12 +19,23 @@ const env = z
           .map((origin) => origin.trim())
           .filter(Boolean),
       ),
+    // Needed to change stalls and dishes; without it, editing is turned off.
+    ADMIN_API_KEY: z
+      .string()
+      .default('')
+      .refine((key) => key === '' || key.length >= 16, {
+        message: 'ADMIN_API_KEY must be at least 16 characters',
+      }),
   })
   .parse(process.env);
 
 const db = createDb(env.DATABASE_URL);
 const app = buildApp(
-  { store: createPrismaMenuStore(db), corsOrigins: env.CORS_ORIGINS },
+  {
+    store: createPrismaMenuStore(db),
+    corsOrigins: env.CORS_ORIGINS,
+    ...(env.ADMIN_API_KEY ? { adminApiKey: env.ADMIN_API_KEY } : {}),
+  },
   { logger: true },
 );
 

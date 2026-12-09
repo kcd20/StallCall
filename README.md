@@ -547,8 +547,11 @@ Library; ESLint and Prettier; GitHub Actions, Docker, Render, Neon, CloudAMQP an
 
 ## Known limitations and next steps
 
-- **No sign-in for stalls.** Anyone with the dashboard link can pick a stall and move its orders.
-  The next step is a PIN per stall, then proper accounts.
+- **No sign-in for stalls, on purpose.** The dashboard is open so that anyone trying the demo can
+  pick a stall and move its orders. A real deployment would add sign-in per stall (for example a
+  PIN that returns a signed token, checked by each service). Changing the menu itself (opening or
+  closing a stall, editing dishes and prices) already needs an admin key; without one configured,
+  menu editing is turned off.
 - **Dish prices come from the browser** (`TODO(menu-check)`). order-service should look them up
   in menu-service. Harmless while payments are mocked, but a real gap.
 - **No refunds.** A paid order that is later cancelled is only logged (`TODO(refund)`).

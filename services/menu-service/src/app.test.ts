@@ -72,6 +72,10 @@ function fakeStore(initial: StallDetail[]): MenuStore {
 const UNKNOWN_ID = '6f1c2a4e-0000-4000-8000-000000000999';
 const chickenRiceDish = chickenRice.dishes[0]!;
 
+// The admin key the menu-editing tests send (see requireAdminKey in app.ts).
+const ADMIN_KEY = 'test-admin-key-0123456789';
+const asAdmin = { authorization: `Bearer ${ADMIN_KEY}` };
+
 describe('GET /health', () => {
   const app = buildApp({ store: fakeStore([]) });
   afterAll(() => app.close());
@@ -146,12 +150,13 @@ describe('GET /stalls/:id', () => {
 });
 
 describe('PATCH /stalls/:id', () => {
-  const app = buildApp({ store: fakeStore([chickenRice, laksa]) });
+  const app = buildApp({ store: fakeStore([chickenRice, laksa]), adminApiKey: ADMIN_KEY });
   afterAll(() => app.close());
 
   it('closes a stall, and the change is visible afterwards', async () => {
     const res = await app.inject({
       method: 'PATCH',
+      headers: asAdmin,
       url: `/stalls/${chickenRice.id}`,
       payload: { isOpen: false },
     });
@@ -165,6 +170,7 @@ describe('PATCH /stalls/:id', () => {
   it('returns 404 for an unknown stall', async () => {
     const res = await app.inject({
       method: 'PATCH',
+      headers: asAdmin,
       url: `/stalls/${UNKNOWN_ID}`,
       payload: { isOpen: true },
     });
@@ -179,19 +185,25 @@ describe('PATCH /stalls/:id', () => {
     ['a non-whole prep time', { avgPrepMinutes: 2.5 }],
     ['the wrong type', { isOpen: 'yes' }],
   ])('returns 400 for %s', async (_label, payload) => {
-    const res = await app.inject({ method: 'PATCH', url: `/stalls/${chickenRice.id}`, payload });
+    const res = await app.inject({
+      method: 'PATCH',
+      url: `/stalls/${chickenRice.id}`,
+      payload,
+      headers: asAdmin,
+    });
 
     expect(res.statusCode).toBe(400);
   });
 });
 
 describe('POST /stalls/:id/dishes', () => {
-  const app = buildApp({ store: fakeStore([chickenRice, laksa]) });
+  const app = buildApp({ store: fakeStore([chickenRice, laksa]), adminApiKey: ADMIN_KEY });
   afterAll(() => app.close());
 
   it('creates a dish with defaults filled in', async () => {
     const res = await app.inject({
       method: 'POST',
+      headers: asAdmin,
       url: `/stalls/${laksa.id}/dishes`,
       payload: { name: '  Laksa  ', priceCents: 600 },
     });
@@ -212,6 +224,7 @@ describe('POST /stalls/:id/dishes', () => {
   it('returns 404 for an unknown stall', async () => {
     const res = await app.inject({
       method: 'POST',
+      headers: asAdmin,
       url: `/stalls/${UNKNOWN_ID}/dishes`,
       payload: { name: 'Laksa', priceCents: 600 },
     });
@@ -228,6 +241,7 @@ describe('POST /stalls/:id/dishes', () => {
   ])('returns 400 for %s', async (_label, payload) => {
     const res = await app.inject({
       method: 'POST',
+      headers: asAdmin,
       url: `/stalls/${laksa.id}/dishes`,
       payload,
     });
@@ -237,12 +251,13 @@ describe('POST /stalls/:id/dishes', () => {
 });
 
 describe('PATCH /dishes/:id', () => {
-  const app = buildApp({ store: fakeStore([chickenRice, laksa]) });
+  const app = buildApp({ store: fakeStore([chickenRice, laksa]), adminApiKey: ADMIN_KEY });
   afterAll(() => app.close());
 
   it('changes the price and keeps the other fields', async () => {
     const res = await app.inject({
       method: 'PATCH',
+      headers: asAdmin,
       url: `/dishes/${chickenRiceDish.id}`,
       payload: { priceCents: 500 },
     });
@@ -254,6 +269,7 @@ describe('PATCH /dishes/:id', () => {
   it('marks a dish sold out', async () => {
     const res = await app.inject({
       method: 'PATCH',
+      headers: asAdmin,
       url: `/dishes/${chickenRiceDish.id}`,
       payload: { isAvailable: false },
     });
@@ -264,6 +280,7 @@ describe('PATCH /dishes/:id', () => {
   it('returns 404 for an unknown dish', async () => {
     const res = await app.inject({
       method: 'PATCH',
+      headers: asAdmin,
       url: `/dishes/${UNKNOWN_ID}`,
       payload: { priceCents: 500 },
     });
@@ -278,6 +295,7 @@ describe('PATCH /dishes/:id', () => {
   ])('returns 400 for %s', async (_label, payload) => {
     const res = await app.inject({
       method: 'PATCH',
+      headers: asAdmin,
       url: `/dishes/${chickenRiceDish.id}`,
       payload,
     });
@@ -379,6 +397,82 @@ describe('CORS', () => {
 
     const res = await app.inject({ method: 'GET', url: '/stalls', headers: { origin: APP } });
     expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    await app.close();
+  });
+});
+
+describe('changing the menu needs the admin key', () => {
+  // The three routes that change stalls and dishes.
+  const edits = () => [
+    { method: 'PATCH' as const, url: `/stalls/${chickenRice.id}`, payload: { isOpen: false } },
+    {
+      method: 'POST' as const,
+      url: `/stalls/${chickenRice.id}/dishes`,
+      payload: { name: 'Free Chicken', priceCents: 1 },
+    },
+    {
+      method: 'PATCH' as const,
+      url: `/dishes/${chickenRice.dishes[0]!.id}`,
+      payload: { priceCents: 1 },
+    },
+  ];
+
+  it.each([
+    ['no key', {}],
+    ['a wrong key', { authorization: 'Bearer not-the-admin-key-at-all' }],
+    ['a key of a different length', { authorization: 'Bearer x' }],
+    ['another scheme', { authorization: `Basic ${ADMIN_KEY}` }],
+  ])('refuses %s with 401, and changes nothing', async (_label, headers) => {
+    const app = buildApp({ store: fakeStore([chickenRice, laksa]), adminApiKey: ADMIN_KEY });
+
+    for (const edit of edits()) {
+      const res = await app.inject({ ...edit, headers });
+      expect(res.statusCode, `${edit.method} ${edit.url}`).toBe(401);
+      expect(res.headers['www-authenticate']).toBe('Bearer');
+      expect(res.json().message).toBe('Changing the menu needs the admin key');
+    }
+    const stall = (await app.inject({ method: 'GET', url: `/stalls/${chickenRice.id}` })).json();
+    expect(stall.isOpen).toBe(true);
+    expect(stall.dishes.map((d: { name: string }) => d.name)).not.toContain('Free Chicken');
+    await app.close();
+  });
+
+  it('turns editing off when the server has no admin key', async () => {
+    const app = buildApp({ store: fakeStore([chickenRice, laksa]) });
+
+    for (const edit of edits()) {
+      const res = await app.inject({ ...edit, headers: asAdmin });
+      expect(res.statusCode, `${edit.method} ${edit.url}`).toBe(403);
+      expect(res.json().message).toBe('Menu editing is turned off on this server');
+    }
+    await app.close();
+  });
+
+  it('keeps reading the menu open to everyone', async () => {
+    const app = buildApp({ store: fakeStore([chickenRice, laksa]), adminApiKey: ADMIN_KEY });
+
+    expect((await app.inject({ method: 'GET', url: '/stalls' })).statusCode).toBe(200);
+    expect((await app.inject({ method: 'GET', url: `/stalls/${chickenRice.id}` })).statusCode).toBe(
+      200,
+    );
+    await app.close();
+  });
+
+  it('marks exactly the editing routes as needing the key in the API docs', async () => {
+    const app = buildApp({ store: fakeStore([]), adminApiKey: ADMIN_KEY });
+    await app.ready();
+
+    const { paths } = (await app.inject({ method: 'GET', url: '/docs/json' })).json();
+    const locked = Object.entries(paths).flatMap(([path, ops]) =>
+      Object.entries(ops as Record<string, { security?: unknown }>)
+        .filter(([, op]) => op.security)
+        .map(([method]) => `${method.toUpperCase()} ${path}`),
+    );
+    expect(locked.sort()).toEqual([
+      'PATCH /dishes/{id}',
+      'PATCH /stalls/{id}',
+      'POST /stalls/{id}/dishes',
+    ]);
     await app.close();
   });
 });

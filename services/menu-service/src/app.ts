@@ -2,7 +2,12 @@ import cors from '@fastify/cors';
 import fastifyStatic from '@fastify/static';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
-import Fastify, { type FastifyServerOptions } from 'fastify';
+import Fastify, {
+  type FastifyReply,
+  type FastifyRequest,
+  type FastifyServerOptions,
+} from 'fastify';
+import { createHash, timingSafeEqual } from 'node:crypto';
 import path from 'node:path';
 import {
   jsonSchemaTransform,
@@ -37,9 +42,14 @@ export interface AppDeps {
   store: MenuStore;
   // Web addresses of the apps allowed to call from a browser (CORS_ORIGINS).
   corsOrigins?: string[];
+  // Required to change stalls and dishes (ADMIN_API_KEY). Unset: editing is off.
+  adminApiKey?: string;
 }
 
-export function buildApp({ store, corsOrigins }: AppDeps, opts: FastifyServerOptions = {}) {
+export function buildApp(
+  { store, corsOrigins, adminApiKey }: AppDeps,
+  opts: FastifyServerOptions = {},
+) {
   const app = Fastify(opts);
   // In production the apps are served from other web addresses than the
   // services, so browsers must be told those origins may call (CORS). Unset in
@@ -60,6 +70,15 @@ export function buildApp({ store, corsOrigins }: AppDeps, opts: FastifyServerOpt
   app.register(swagger, {
     openapi: {
       info: { title: 'StallCall menu-service', version: '0.1.0' },
+      components: {
+        securitySchemes: {
+          adminKey: {
+            type: 'http',
+            scheme: 'bearer',
+            description: 'The admin key (ADMIN_API_KEY), needed to change stalls and dishes.',
+          },
+        },
+      },
     },
     transform: jsonSchemaTransform,
   });
@@ -69,12 +88,42 @@ export function buildApp({ store, corsOrigins }: AppDeps, opts: FastifyServerOpt
   app.register(fastifyStatic, { root: PUBLIC_DIR, prefix: '/images/', maxAge: '1d' });
 
   // Registered after swagger, so swagger sees every route below.
-  app.register(routes(store));
+  app.register(routes(store, requireAdminKey(adminApiKey)));
 
   return app;
 }
 
-function routes(store: MenuStore): FastifyPluginAsyncZod {
+// Runs before each route that changes the menu. The apps only read it, so
+// changing stalls and dishes needs the admin key; without one configured,
+// editing is turned off rather than open to anyone.
+function requireAdminKey(adminApiKey: string | undefined) {
+  // Compared as fixed-length hashes, in constant time, so neither the time a
+  // check takes nor its length gives the key away.
+  const digest = (value: string) => createHash('sha256').update(value).digest();
+  const expected = adminApiKey ? digest(adminApiKey) : null;
+
+  return async (request: FastifyRequest, reply: FastifyReply) => {
+    if (!expected) {
+      return reply.code(403).send({
+        statusCode: 403,
+        error: 'Forbidden',
+        message: 'Menu editing is turned off on this server',
+      });
+    }
+    const [scheme, key] = (request.headers.authorization ?? '').split(' ');
+    if (scheme !== 'Bearer' || !key || !timingSafeEqual(digest(key), expected)) {
+      return reply.code(401).header('www-authenticate', 'Bearer').send({
+        statusCode: 401,
+        error: 'Unauthorized',
+        message: 'Changing the menu needs the admin key',
+      });
+    }
+  };
+}
+
+type AdminCheck = ReturnType<typeof requireAdminKey>;
+
+function routes(store: MenuStore, requireAdmin: AdminCheck): FastifyPluginAsyncZod {
   return async (app) => {
     app.get(
       '/health',
@@ -122,8 +171,7 @@ function routes(store: MenuStore): FastifyPluginAsyncZod {
       },
     );
 
-    // TODO(auth): these write routes are open to anyone. Restrict them to the
-    // stall's owner once authentication exists.
+    // Changing the menu: admin key only (see requireAdminKey).
 
     app.patch(
       '/stalls/:id',
@@ -131,10 +179,18 @@ function routes(store: MenuStore): FastifyPluginAsyncZod {
         schema: {
           tags: ['stalls'],
           summary: 'Open or close a stall, or change its average prep time',
+          security: [{ adminKey: [] }],
           params: StallParamsSchema,
           body: UpdateStallBodySchema,
-          response: { 200: StallSummarySchema, 400: ErrorSchema, 404: ErrorSchema },
+          response: {
+            200: StallSummarySchema,
+            400: ErrorSchema,
+            401: ErrorSchema,
+            403: ErrorSchema,
+            404: ErrorSchema,
+          },
         },
+        onRequest: requireAdmin,
       },
       async (request, reply) => {
         const stall = await store.updateStall(request.params.id, request.body);
@@ -149,10 +205,18 @@ function routes(store: MenuStore): FastifyPluginAsyncZod {
         schema: {
           tags: ['dishes'],
           summary: "Add a dish to a stall's menu",
+          security: [{ adminKey: [] }],
           params: StallParamsSchema,
           body: CreateDishBodySchema,
-          response: { 201: DishSchema, 400: ErrorSchema, 404: ErrorSchema },
+          response: {
+            201: DishSchema,
+            400: ErrorSchema,
+            401: ErrorSchema,
+            403: ErrorSchema,
+            404: ErrorSchema,
+          },
         },
+        onRequest: requireAdmin,
       },
       async (request, reply) => {
         const dish = await store.createDish(request.params.id, request.body);
@@ -168,10 +232,18 @@ function routes(store: MenuStore): FastifyPluginAsyncZod {
         schema: {
           tags: ['dishes'],
           summary: "Change a dish's price or availability",
+          security: [{ adminKey: [] }],
           params: DishParamsSchema,
           body: UpdateDishBodySchema,
-          response: { 200: DishSchema, 400: ErrorSchema, 404: ErrorSchema },
+          response: {
+            200: DishSchema,
+            400: ErrorSchema,
+            401: ErrorSchema,
+            403: ErrorSchema,
+            404: ErrorSchema,
+          },
         },
+        onRequest: requireAdmin,
       },
       async (request, reply) => {
         const dish = await store.updateDish(request.params.id, request.body);
