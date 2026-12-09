@@ -101,7 +101,7 @@ flowchart TB
 | `order-service`        | Checkouts priced from the menu, orders, the status state machine | schema `orders`                          |
 | `payment-service`      | Payments behind a `PaymentProvider` interface, outbox relay     | schema `payments`                        |
 | `notification-service` | Turns `OrderStatusChanged` into Server-Sent Events for browsers | nothing (stateless)                      |
-| `packages/shared`      | Event schemas (Zod), shared types such as `OrderStatus`         |                                          |
+| `packages/shared`      | The contract: Zod schemas for every event and REST body          |                                          |
 | `packages/ui`          | Shared React components and design tokens                       |                                          |
 
 - **Synchronous REST** where the caller needs an answer now: reading a menu, placing a checkout,
@@ -110,6 +110,10 @@ flowchart TB
 - **Asynchronous events** for everything that reacts to a change: a payment moving orders to the
   kitchen, and status changes reaching open screens. Event payloads are Zod schemas in
   `@stallcall/shared`, validated when published and when consumed.
+- **One definition of each REST body.** Stalls, orders, checkouts and payments are Zod schemas in
+  `@stallcall/shared`. The services validate requests and responses with them and generate their
+  OpenAPI docs from them; the React apps import the inferred types, so a renamed field fails the
+  build on both sides instead of showing up as a blank on screen.
 
 ## Domain model
 
@@ -549,7 +553,7 @@ services/
   payment-service/       Fastify + Prisma, schema "payments"; outbox relay and clean-up
   notification-service/  Fastify; RabbitMQ consumer and Server-Sent Events
 packages/
-  shared/                event schemas (Zod) and shared types
+  shared/                the contract: Zod schemas for events and REST bodies
   ui/                    shared React components and design tokens
 scripts/                 end-to-end check, Render deploy, coverage summary
 render.yaml              the four services on Render

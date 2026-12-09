@@ -1,4 +1,12 @@
-import type { OrderStatus } from '@stallcall/shared';
+import type {
+  Checkout,
+  MockOutcome,
+  NewCheckout,
+  Order,
+  Payment,
+  StallDetail,
+  StallSummary as Stall,
+} from '@stallcall/shared';
 
 // Calls to the backend services. In development these go through the Vite
 // proxy (see vite.config.ts); a deployed build can point at the real services
@@ -22,87 +30,20 @@ export function orderStreamUrl(orderId: string): string {
   return `${LIVE_API}/streams/orders/${encodeURIComponent(orderId)}`;
 }
 
-// These match the schemas in menu-service and order-service (src/schemas.ts).
-// TODO(shared types): import them from @stallcall/shared instead of copying.
-export interface Stall {
-  id: string;
-  name: string;
-  stallNumber: string;
-  hawkerCentre: string;
-  cuisine: string;
-  isOpen: boolean;
-  avgPrepMinutes: number;
-}
-
-export interface Dish {
-  id: string;
-  name: string;
-  description: string;
-  priceCents: number;
-  isAvailable: boolean;
-  imageUrl: string | null;
-}
-
-export interface StallDetail extends Stall {
-  dishes: Dish[];
-}
-
-export interface OrderItem {
-  id: string;
-  dishId: string;
-  dishName: string;
-  unitPriceCents: number;
-  quantity: number;
-  notes: string;
-}
-
-export interface Order {
-  id: string;
-  checkoutId: string | null; // the checkout it was placed in, if any
-  orderNumber: string; // "A001"
-  stallId: string;
-  customerName: string;
-  status: OrderStatus;
-  totalCents: number; // worked out by order-service
-  createdAt: string; // ISO 8601, UTC
-  updatedAt: string;
-  items: OrderItem[];
-}
-
-// Several stalls' orders, placed and paid for together.
-export interface Checkout {
-  id: string;
-  totalCents: number; // what the customer pays: the sum of its orders
-  createdAt: string;
-  expiresAt: string; // pay by this time, or the orders are cancelled
-  expiredAt: string | null; // when they were cancelled for not being paid in time
-  orders: Order[]; // one per stall
-}
-
-// One attempt to pay for a checkout (payment-service). A declined one is
-// FAILED; paying again starts a new attempt.
-export interface Payment {
-  id: string;
-  checkoutId: string;
-  provider: string; // "mock" for now
-  amountCents: number; // the checkout's total, from order-service
-  currency: 'SGD';
-  status: 'PENDING' | 'SUCCEEDED' | 'FAILED';
-  failureReason: string | null; // e.g. "Card declined" or "Checkout expired"
-  expiresAt: string; // finish by this time (the checkout's), or it fails
-  createdAt: string;
-  updatedAt: string;
-}
-
-// What POST /checkouts takes: one entry per stall, and which dishes and how
-// many. No names, prices or totals: order-service takes those from the menu.
-export interface NewCheckout {
-  customerName: string;
-  orders: {
-    stallId: string;
-    items: Pick<OrderItem, 'dishId' | 'quantity'>[];
-  }[];
-}
+// The shapes the services send and accept. They come from the same Zod schemas
+// the services validate with (@stallcall/shared), so a change on either side
+// that the other doesn't match fails to compile. Type-only: nothing is added
+// to the bundle.
+export type {
+  Checkout,
+  Dish,
+  NewCheckout, // POST /checkouts: dish ids and quantities, no prices
+  Order,
+  OrderItem,
+  Payment,
+  StallDetail,
+  StallSummary as Stall,
+} from '@stallcall/shared';
 
 // A request that reached the server but got an error status back, so
 // screens can tell "not found" (404) apart from "something broke".
@@ -188,7 +129,7 @@ export function startPayment(checkoutId: string): Promise<Payment> {
 }
 
 // The mock provider's stand-in for a card form: pay or decline. No real money moves.
-export function finishMockPayment(paymentId: string, outcome: 'pay' | 'decline'): Promise<Payment> {
+export function finishMockPayment(paymentId: string, outcome: MockOutcome): Promise<Payment> {
   return postJson<Payment>(`${PAYMENT_API}/payments/${encodeURIComponent(paymentId)}/mock-result`, {
     outcome,
   });

@@ -1,4 +1,4 @@
-import type { OrderStatus } from '@stallcall/shared';
+import type { Order, OrderStatus, StallSummary as Stall } from '@stallcall/shared';
 
 // Calls to the backend services. In development these go through the Vite
 // proxy (see vite.config.ts); a deployed build can point at the real services
@@ -16,39 +16,11 @@ export function stallStreamUrl(stallId: string): string {
   return `${LIVE_API}/streams/stalls/${encodeURIComponent(stallId)}`;
 }
 
-// These match the response schemas in menu-service and order-service.
-// TODO(shared types): import them from @stallcall/shared instead of copying.
-export interface Stall {
-  id: string;
-  name: string;
-  stallNumber: string;
-  hawkerCentre: string;
-  cuisine: string;
-  isOpen: boolean;
-  avgPrepMinutes: number;
-}
-
-export interface OrderItem {
-  id: string;
-  dishId: string;
-  dishName: string;
-  unitPriceCents: number;
-  quantity: number;
-  notes: string; // e.g. "no chilli"; empty when none
-}
-
-export interface Order {
-  id: string;
-  checkoutId: string | null;
-  orderNumber: string; // "A001", called out at the counter
-  stallId: string;
-  customerName: string;
-  status: OrderStatus;
-  totalCents: number;
-  createdAt: string; // ISO 8601, UTC
-  updatedAt: string; // last status change
-  items: OrderItem[];
-}
+// The shapes the services send and accept. They come from the same Zod schemas
+// the services validate with (@stallcall/shared), so a change on either side
+// that the other doesn't match fails to compile. Type-only: nothing is added
+// to the bundle.
+export type { Order, OrderItem, StallSummary as Stall } from '@stallcall/shared';
 
 // A request that reached the server but got an error status back, so
 // screens can tell "not found" (404) apart from "something broke".

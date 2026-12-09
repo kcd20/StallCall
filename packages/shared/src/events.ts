@@ -1,7 +1,5 @@
 import { z } from 'zod';
-import { ORDER_STATUSES } from './order.js';
-
-const OrderStatusSchema = z.enum(ORDER_STATUSES);
+import { OrderStatusSchema } from './order.js';
 
 // Every event has its own id, so consumers can skip duplicates (RabbitMQ
 // delivers at least once), and the time the change happened.
