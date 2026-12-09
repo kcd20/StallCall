@@ -398,19 +398,16 @@ sequenceDiagram
 
 ## Design decisions and trade-offs
 
-Each decision has an Architecture Decision Record in [`docs/adr`](docs/adr) with the full
-reasoning.
-
 | Decision | Why | Trade-off |
 | --- | --- | --- |
-| **One database, one schema per service** ([ADR 0003](docs/adr/0003-database-per-service-schemas.md)) | Each service owns its data and migrations; one Postgres keeps hosting simple and free. | No cross-service joins or foreign keys: data is copied (dish name and price) or fetched by API. |
-| **REST for questions, events for reactions** ([ADR 0001](docs/adr/0001-event-driven-order-flow.md)) | Callers that need an answer get one now; services that react to a change aren't coupled to the one making it. | Eventual consistency, so the UI must cope with "paid, orders on their way". |
-| **Transactional outbox for payment events** ([ADR 0005](docs/adr/0005-paying-for-a-checkout.md)) | A payment's result and its event are saved together, so neither can exist without the other, and RabbitMQ being down only delays delivery. | A relay to run and an outbox to clean up (sent rows are deleted after 7 days). At-least-once delivery, so consumers must be idempotent. |
-| **Best-effort events for order status** ([ADR 0004](docs/adr/0004-live-updates-over-sse.md)) | A missed status nudge is harmless because the apps also poll. | Not every change is guaranteed to arrive live. |
-| **Server-Sent Events carrying a nudge, not data** ([ADR 0004](docs/adr/0004-live-updates-over-sse.md)) | One-way, plain HTTP, reconnects by itself; the app refetches from order-service, which stays the single source of truth. | An extra request per change. |
-| **Payments behind a provider interface, mocked** ([ADR 0002](docs/adr/0002-payment-provider-abstraction.md)) | Runs locally and in CI with no accounts or secrets; Stripe can be added behind the same interface. | The mock can't show real-world failures such as webhook retries. |
-| **The amount comes from order-service, never the browser** ([ADR 0005](docs/adr/0005-paying-for-a-checkout.md)) | A customer can't change what they're charged. | payment-service depends on order-service being up to start a payment. |
-| **Unpaid checkouts expire with a grace period** ([ADR 0006](docs/adr/0006-expiring-unpaid-checkouts.md)) | Abandoned orders clear themselves, without cancelling a payment that's still in flight. | Firm deadline: a slow customer has to order again. |
+| **One database, one schema per service** | Each service owns its data and migrations; one Postgres keeps hosting simple and free. | No cross-service joins or foreign keys: data is copied (dish name and price) or fetched by API. |
+| **REST for questions, events for reactions** | Callers that need an answer get one now; services that react to a change aren't coupled to the one making it. | Eventual consistency, so the UI must cope with "paid, orders on their way". |
+| **Transactional outbox for payment events** | A payment's result and its event are saved together, so neither can exist without the other, and RabbitMQ being down only delays delivery. | A relay to run and an outbox to clean up (sent rows are deleted after 7 days). At-least-once delivery, so consumers must be idempotent. |
+| **Best-effort events for order status** | A missed status nudge is harmless because the apps also poll. | Not every change is guaranteed to arrive live. |
+| **Server-Sent Events carrying a nudge, not data** | One-way, plain HTTP, reconnects by itself; the app refetches from order-service, which stays the single source of truth. | An extra request per change. |
+| **Payments behind a provider interface, mocked** | Runs locally and in CI with no accounts or secrets; Stripe can be added behind the same interface. | The mock can't show real-world failures such as webhook retries. |
+| **The amount comes from order-service, never the browser** | A customer can't change what they're charged. | payment-service depends on order-service being up to start a payment. |
+| **Unpaid checkouts expire with a grace period** | Abandoned orders clear themselves, without cancelling a payment that's still in flight. | Firm deadline: a slow customer has to order again. |
 | **Free-tier hosting with sleeping services** | A public demo at no cost. | Up to a minute's wait on the first visit; the apps wake all services at once and say so. |
 
 Smaller choices worth a look:
@@ -536,7 +533,6 @@ services/
 packages/
   shared/                event schemas (Zod) and shared types
   ui/                    shared React components and design tokens
-docs/adr/                Architecture Decision Records
 scripts/                 end-to-end check, Render deploy, coverage summary
 render.yaml              the four services on Render
 ```
