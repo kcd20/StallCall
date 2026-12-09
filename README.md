@@ -17,6 +17,18 @@ the food is ready.
 app, order a dish from that stall and pay. The order appears on the dashboard within a second;
 move it along with **Start → Mark ready**, and the customer's tracker updates live.
 
+![One order from menu to pickup: the customer's phone on the left, the stall's tablet on the right](docs/images/demo.gif)
+
+## Screenshots
+
+**Customer app** (phone): pick dishes, pay, then follow the order until it's ready to collect.
+
+![Customer app: a stall's menu, the payment screen, and the order tracker showing Ready](docs/images/customer.png)
+
+**Stall dashboard** (tablet): new, preparing and ready orders, updated live.
+
+![Stall dashboard: orders in New, Preparing and Ready columns](docs/images/stall-board.png)
+
 ## Highlights
 
 - **Four services, each owning its data.** One Postgres database, one schema per service, no
