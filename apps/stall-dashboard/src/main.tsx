@@ -7,10 +7,12 @@ import '@stallcall/ui/tokens.css';
 import './index.css';
 import { WAKE_URLS } from './api.ts';
 import App from './App.tsx';
+import { shouldRetry } from './retry.ts';
 
 // Holds every fetched result (the "cache") and decides when to refetch.
-// Failed requests are retried 3 times by default before showing an error.
-const queryClient = new QueryClient();
+// Network and server failures are retried before showing an error; the
+// server's own answers (4xx) are shown straight away.
+const queryClient = new QueryClient({ defaultOptions: { queries: { retry: shouldRetry } } });
 
 createRoot(document.getElementById('root')!).render(
   <StrictMode>
