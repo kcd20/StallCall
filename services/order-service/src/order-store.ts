@@ -1,10 +1,11 @@
 import type { Db } from './db.js';
 import { Prisma } from './generated/prisma/client.js';
 import { formatOrderNumber } from './order-number.js';
-import type { Checkout, CreateCheckoutBody, Order, OrderStatus } from './schemas.js';
+import type { PricedOrder } from './menu-check.js';
+import type { Checkout, Order, OrderStatus } from './schemas.js';
 
-// One stall's part of a new checkout, with the total the server worked out.
-export type NewStallOrder = CreateCheckoutBody['orders'][number] & { totalCents: number };
+// One stall's part of a new checkout, priced from menu-service's menu.
+export type NewStallOrder = PricedOrder;
 
 // What the routes hand the store for a checkout: one order per stall, with
 // the totals the server worked out.

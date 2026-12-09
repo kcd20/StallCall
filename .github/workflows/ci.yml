@@ -138,11 +138,14 @@ jobs:
 
       - name: Build the services
         run: >-
-          npm run build -w @stallcall/shared -w @stallcall/order-service
+          npm run build -w @stallcall/shared -w @stallcall/menu-service -w @stallcall/order-service
           -w @stallcall/payment-service -w @stallcall/notification-service
 
-      - name: Create the database tables
+      # order-service prices every order from the menu, so it needs one.
+      - name: Create the database tables and load the sample menu
         run: |
+          npm exec -w @stallcall/menu-service -- prisma migrate deploy
+          npm run db:seed -w @stallcall/menu-service
           npm exec -w @stallcall/order-service -- prisma migrate deploy
           npm exec -w @stallcall/payment-service -- prisma migrate deploy
 
@@ -153,6 +156,7 @@ jobs:
           start() {
             (cd "services/$1" && PORT=$2 nohup node dist/index.js > "../../e2e-logs/$1.log" 2>&1 &)
           }
+          start menu-service 4001
           start order-service 4002
           start payment-service 4003
           start notification-service 4004

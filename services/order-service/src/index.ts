@@ -4,6 +4,7 @@ import { createCheckoutExpiry, DEFAULT_EXPIRY_GRACE_MINUTES } from './checkout-e
 import { createDb } from './db.js';
 import { createRabbitPublisher } from './events.js';
 import { createPrismaOrderStore } from './order-store.js';
+import { createMenuClient } from './menu-client.js';
 import { createPaymentConsumer } from './payment-consumer.js';
 
 const env = z
@@ -12,6 +13,8 @@ const env = z
     HOST: z.string().default('0.0.0.0'),
     DATABASE_URL: z.string().min(1),
     RABBITMQ_URL: z.string().min(1),
+    // Where dish names, prices and availability are checked.
+    MENU_SERVICE_URL: z.url().default('http://localhost:4001'),
     // How long customers have to pay, and how long after that their unpaid
     // orders are cancelled. Fractions are fine (the end-to-end test uses
     // a few seconds).
@@ -41,7 +44,13 @@ const events = createRabbitPublisher(env.RABBITMQ_URL, (err) =>
 );
 const store = createPrismaOrderStore(db);
 const app = buildApp(
-  { store, events, payWithinMinutes: env.CHECKOUT_PAY_MINUTES, corsOrigins: env.CORS_ORIGINS },
+  {
+    store,
+    events,
+    menu: createMenuClient(env.MENU_SERVICE_URL),
+    payWithinMinutes: env.CHECKOUT_PAY_MINUTES,
+    corsOrigins: env.CORS_ORIGINS,
+  },
   { logger: true },
 );
 // Moves a checkout's orders on when its payment succeeds.

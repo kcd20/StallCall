@@ -10,9 +10,10 @@ import {
 } from 'fastify-type-provider-zod';
 import type { OrderStatusChanged } from '@stallcall/shared';
 import { announce as announceEvents, orderStatusChanged, type EventPublisher } from './events.js';
+import { priceOrders } from './menu-check.js';
+import { MenuServiceError, type MenuClient } from './menu-client.js';
 import { checkTransition } from './order-status.js';
 import type { OrderStore } from './order-store.js';
-import { calculateTotalCents } from './pricing.js';
 import {
   CheckoutParamsSchema,
   CheckoutSchema,
@@ -36,6 +37,8 @@ export interface AppDeps {
   corsOrigins?: string[];
   store: OrderStore;
   events: EventPublisher;
+  // Where dish names, prices and availability come from.
+  menu: MenuClient;
   // How long a customer has to pay for a checkout (default 15 minutes).
   payWithinMinutes?: number;
 }
@@ -68,6 +71,19 @@ export function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
   });
   app.register(swaggerUi, { routePrefix: '/docs' });
 
+  // menu-service is down or misbehaving: the customer can retry shortly.
+  app.setErrorHandler((err, request, reply) => {
+    if (err instanceof MenuServiceError) {
+      request.log.error({ err }, 'menu-service request failed');
+      return reply.code(503).send({
+        statusCode: 503,
+        error: 'Service Unavailable',
+        message: 'Couldn’t check the menu right now; try again shortly',
+      });
+    }
+    return reply.send(err);
+  });
+
   // Registered after swagger, so swagger sees every route below.
   app.register(routes(deps));
 
@@ -77,6 +93,7 @@ export function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
 function routes({
   store,
   events,
+  menu,
   payWithinMinutes = DEFAULT_PAY_WITHIN_MINUTES,
 }: AppDeps): FastifyPluginAsyncZod {
   const announce = (log: FastifyBaseLogger, changes: OrderStatusChanged[]) =>
@@ -107,17 +124,23 @@ function routes({
           description:
             'Creates one PENDING_PAYMENT order per stall, all linked to one checkout whose ' +
             'total is what the customer pays. Either every order is created or none is. ' +
-            'Unpaid by expiresAt, the orders are cancelled shortly after.',
+            'Dish names and prices come from menu-service; a closed stall or an unavailable ' +
+            'dish is refused (409). Unpaid by expiresAt, the orders are cancelled shortly after.',
           body: CreateCheckoutBodySchema,
-          response: { 201: CheckoutSchema, 400: ErrorSchema },
+          response: { 201: CheckoutSchema, 400: ErrorSchema, 409: ErrorSchema, 503: ErrorSchema },
         },
       },
       async (request, reply) => {
         const { customerName } = request.body;
-        const orders = request.body.orders.map((order) => ({
-          ...order,
-          totalCents: calculateTotalCents(order.items),
-        }));
+        // Each stall as menu-service has it now (all at once), then the prices.
+        const stallIds = request.body.orders.map((order) => order.stallId);
+        const stalls = new Map(
+          await Promise.all(stallIds.map(async (id) => [id, await menu.getStall(id)] as const)),
+        );
+        const priced = priceOrders(request.body.orders, stalls);
+        if (!priced.ok) return reply.code(409).send(conflict(priced.message));
+
+        const { orders } = priced;
         const checkout = await store.createCheckout({
           customerName,
           orders,

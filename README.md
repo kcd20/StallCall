@@ -71,6 +71,7 @@ flowchart TB
   Apps -- "REST" --> MENU & PAY & ORDER
   NOTIFY -. "Server-Sent Events" .-> Apps
   PAY -- "REST: checkout total" --> ORDER
+  ORDER -- "REST: dish prices" --> MENU
   PAY -- "PaymentSucceeded, PaymentFailed" --> MQ
   ORDER -- "OrderStatusChanged" --> MQ
   MQ -- "PaymentSucceeded" --> ORDER
@@ -85,14 +86,15 @@ flowchart TB
 | `apps/customer-web`    | Browse stalls, multi-stall cart, pay, track orders live         | cart and recent orders in `localStorage` |
 | `apps/stall-dashboard` | A stall's live board: New → Preparing → Ready → Collected       | the chosen stall in `localStorage`       |
 | `menu-service`         | Stalls, dishes, open or closed, dish photos                     | schema `menu`                            |
-| `order-service`        | Checkouts, orders and the order status state machine            | schema `orders`                          |
+| `order-service`        | Checkouts priced from the menu, orders, the status state machine | schema `orders`                          |
 | `payment-service`      | Payments behind a `PaymentProvider` interface, outbox relay     | schema `payments`                        |
 | `notification-service` | Turns `OrderStatusChanged` into Server-Sent Events for browsers | nothing (stateless)                      |
 | `packages/shared`      | Event schemas (Zod), shared types such as `OrderStatus`         |                                          |
 | `packages/ui`          | Shared React components and design tokens                       |                                          |
 
 - **Synchronous REST** where the caller needs an answer now: reading a menu, placing a checkout,
-  and payment-service asking order-service for a checkout's total.
+  order-service pricing each dish from menu-service, and payment-service asking order-service for
+  a checkout's total.
 - **Asynchronous events** for everything that reacts to a change: a payment moving orders to the
   kitchen, and status changes reaching open screens. Event payloads are Zod schemas in
   `@stallcall/shared`, validated when published and when consumed.
@@ -198,8 +200,9 @@ classDiagram
 
 - **A checkout** is one customer paying once for orders at several stalls. Each stall gets its
   own `Order`, so a stall's board only ever shows its own dishes.
-- **Money** is integer cents in SGD throughout. Totals are worked out by the server, never
-  taken from the browser.
+- **Money** is integer cents in SGD throughout. The browser sends only dish ids and quantities:
+  order-service looks up each dish's name, price and availability in menu-service, refuses a
+  closed stall or an unavailable dish (`409`), and works out the totals.
 - **A checkout has at most one pending or succeeded payment**, enforced by a partial unique
   index. A declined payment is `FAILED`, and paying again creates a new one.
 
@@ -552,8 +555,6 @@ Library; ESLint and Prettier; GitHub Actions, Docker, Render, Neon, CloudAMQP an
   PIN that returns a signed token, checked by each service). Changing the menu itself (opening or
   closing a stall, editing dishes and prices) already needs an admin key; without one configured,
   menu editing is turned off.
-- **Dish prices come from the browser** (`TODO(menu-check)`). order-service should look them up
-  in menu-service. Harmless while payments are mocked, but a real gap.
 - **No refunds.** A paid order that is later cancelled is only logged (`TODO(refund)`).
 - **Stripe isn't implemented.** The provider interface already has a `handleWebhook` method for
   it; the webhook route and signature checks are still to do.

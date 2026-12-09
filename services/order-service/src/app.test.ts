@@ -3,8 +3,10 @@ import { OrderStatusChangedSchema, type OrderStatusChanged } from '@stallcall/sh
 import { buildApp } from './app.js';
 import type { EventPublisher } from './events.js';
 import { formatOrderNumber } from './order-number.js';
+import type { MenuClient } from './menu-client.js';
+import { MenuServiceError } from './menu-client.js';
 import type { NewStallOrder, OrderStore } from './order-store.js';
-import type { Checkout, Order } from './schemas.js';
+import type { Checkout, Order, MenuServiceStall } from './schemas.js';
 
 // An in-memory stand-in for Postgres: same interface, rows in arrays.
 function fakeStore(): OrderStore {
@@ -83,6 +85,35 @@ function fakeEvents(): EventPublisher & { published: OrderStatusChanged[] } {
   };
 }
 
+// A stand-in for menu-service. Every stall id is a stall that's open, selling
+// these dishes at these prices (the same as the orders below send), unless
+// `changes` says otherwise for a stall.
+const MENU_DISHES = [
+  { id: '6f1c2a4e-0000-4000-8000-0000000000a1', name: 'Steamed Chicken Rice', priceCents: 450 },
+  { id: '6f1c2a4e-0000-4000-8000-0000000000a2', name: 'Barley Water', priceCents: 180 },
+  { id: '6f1c2a4e-0000-4000-8000-0000000000b1', name: 'Katong Laksa', priceCents: 650 },
+];
+
+function fakeMenu(
+  changes: Record<string, Partial<MenuServiceStall> | null> = {},
+): MenuClient & { asked: string[] } {
+  const asked: string[] = [];
+  return {
+    asked,
+    getStall: async (id) => {
+      asked.push(id);
+      if (changes[id] === null) return null;
+      return {
+        id,
+        name: 'Ah Kow Chicken Rice',
+        isOpen: true,
+        dishes: MENU_DISHES.map((d) => ({ ...d, isAvailable: true })),
+        ...changes[id],
+      };
+    },
+  };
+}
+
 const validOrder = {
   stallId: STALL_ID,
   customerName: 'Mei Ling',
@@ -104,7 +135,7 @@ const validOrder = {
 };
 
 describe('GET /health', () => {
-  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
+  const app = buildApp({ menu: fakeMenu(), store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   it('returns ok with the service name', async () => {
@@ -116,7 +147,7 @@ describe('GET /health', () => {
 });
 
 describe("GET /wake (the apps' wake-up check)", () => {
-  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
+  const app = buildApp({ menu: fakeMenu(), store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   it('returns ok with the service name', async () => {
@@ -154,7 +185,7 @@ async function markPaid(store: OrderStore, id: string) {
 }
 
 describe('GET /orders/:id', () => {
-  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
+  const app = buildApp({ menu: fakeMenu(), store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   it('returns an order that was placed', async () => {
@@ -183,7 +214,7 @@ describe('GET /orders/:id', () => {
 describe('GET /stalls/:stallId/orders', () => {
   const OTHER_STALL = '6f1c2a4e-0000-4000-8000-000000000002';
   const store = fakeStore();
-  const app = buildApp({ store, events: fakeEvents() });
+  const app = buildApp({ menu: fakeMenu(), store, events: fakeEvents() });
   afterAll(() => app.close());
 
   it("lists only that stall's orders, newest first", async () => {
@@ -221,7 +252,7 @@ describe('GET /stalls/:stallId/orders', () => {
 
 describe('PATCH /orders/:id/status', () => {
   const store = fakeStore();
-  const app = buildApp({ store, events: fakeEvents() });
+  const app = buildApp({ menu: fakeMenu(), store, events: fakeEvents() });
   afterAll(() => app.close());
 
   it('walks a paid order through the kitchen to collection', async () => {
@@ -303,6 +334,7 @@ describe('PATCH /orders/:id/status', () => {
     // write: getOrder still says PENDING_PAYMENT, but the conditional update fails.
     const store = fakeStore();
     const racingApp = buildApp({
+      menu: fakeMenu(),
       store: { ...store, updateStatus: async () => null },
       events: fakeEvents(),
     });
@@ -318,7 +350,7 @@ describe('PATCH /orders/:id/status', () => {
 
 describe('POST /checkouts', () => {
   const LAKSA_STALL = '6f1c2a4e-0000-4000-8000-000000000002';
-  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
+  const app = buildApp({ menu: fakeMenu(), store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   // Chicken rice stall: 2 × 450 + 1 × 180 = 1080. Laksa stall: 1 × 650 = 650.
@@ -367,7 +399,12 @@ describe('POST /checkouts', () => {
   });
 
   it('gives customers as long to pay as configured', async () => {
-    const quick = buildApp({ store: fakeStore(), events: fakeEvents(), payWithinMinutes: 0.5 });
+    const quick = buildApp({
+      menu: fakeMenu(),
+      store: fakeStore(),
+      events: fakeEvents(),
+      payWithinMinutes: 0.5,
+    });
     const before = Date.now();
 
     const body = (
@@ -445,8 +482,6 @@ describe('POST /checkouts', () => {
     ['a blank customer name', { ...validCheckout, customerName: ' ' }],
     ['a stallId that is not a UUID', withItem({}, 'stall-1')],
     ['a quantity of 0', withItem({ quantity: 0 })],
-    ['a price in dollars', withItem({ unitPriceCents: 4.5 })],
-    ['a negative price', withItem({ unitPriceCents: -450 })],
   ])('returns 400 for %s', async (_label, payload) => {
     const res = await checkout(payload);
 
@@ -464,7 +499,7 @@ describe('POST /checkouts', () => {
 });
 
 describe('GET /checkouts/:id', () => {
-  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
+  const app = buildApp({ menu: fakeMenu(), store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   it('returns a checkout that was created, with its orders', async () => {
@@ -511,7 +546,7 @@ describe('GET /checkouts/:id', () => {
 describe('events', () => {
   function setup() {
     const events = fakeEvents();
-    const app = buildApp({ store: fakeStore(), events });
+    const app = buildApp({ menu: fakeMenu(), store: fakeStore(), events });
     return { app, published: events.published };
   }
 
@@ -592,6 +627,7 @@ describe('events', () => {
     const logs: string[] = [];
     const app = buildApp(
       {
+        menu: fakeMenu(),
         store: fakeStore(),
         events: { publish: () => Promise.reject(new Error('RabbitMQ is down')) },
       },
@@ -613,7 +649,7 @@ describe('events', () => {
 });
 
 describe('API docs', () => {
-  const app = buildApp({ store: fakeStore(), events: fakeEvents() });
+  const app = buildApp({ menu: fakeMenu(), store: fakeStore(), events: fakeEvents() });
   afterAll(() => app.close());
 
   it('serves an OpenAPI description of every route', async () => {
@@ -642,7 +678,12 @@ describe('CORS', () => {
     });
 
   it('lets the configured apps call from a browser', async () => {
-    const app = buildApp({ store: fakeStore(), events: fakeEvents(), corsOrigins: [APP] });
+    const app = buildApp({
+      menu: fakeMenu(),
+      store: fakeStore(),
+      events: fakeEvents(),
+      corsOrigins: [APP],
+    });
 
     const res = await app.inject({ method: 'GET', url: '/health', headers: { origin: APP } });
     expect(res.headers['access-control-allow-origin']).toBe(APP);
@@ -655,7 +696,12 @@ describe('CORS', () => {
   });
 
   it('does not let other sites call', async () => {
-    const app = buildApp({ store: fakeStore(), events: fakeEvents(), corsOrigins: [APP] });
+    const app = buildApp({
+      menu: fakeMenu(),
+      store: fakeStore(),
+      events: fakeEvents(),
+      corsOrigins: [APP],
+    });
 
     const res = await app.inject({
       method: 'GET',
@@ -670,10 +716,128 @@ describe('CORS', () => {
   });
 
   it('adds no CORS headers when none are configured (dev, behind the proxy)', async () => {
-    const app = buildApp({ store: fakeStore(), events: fakeEvents(), corsOrigins: [] });
+    const app = buildApp({
+      menu: fakeMenu(),
+      store: fakeStore(),
+      events: fakeEvents(),
+      corsOrigins: [],
+    });
 
     const res = await app.inject({ method: 'GET', url: '/health', headers: { origin: APP } });
     expect(res.headers['access-control-allow-origin']).toBeUndefined();
+    await app.close();
+  });
+});
+
+describe('POST /checkouts checks the menu', () => {
+  const LAKSA_STALL = '6f1c2a4e-0000-4000-8000-000000000002';
+  const RICE = '6f1c2a4e-0000-4000-8000-0000000000a1';
+  const DRINK = '6f1c2a4e-0000-4000-8000-0000000000a2';
+  const LAKSA = '6f1c2a4e-0000-4000-8000-0000000000b1';
+  const twoStalls = {
+    customerName: 'Mei Ling',
+    orders: [
+      {
+        stallId: STALL_ID,
+        items: [
+          { dishId: RICE, quantity: 2 },
+          { dishId: DRINK, quantity: 1 },
+        ],
+      },
+      { stallId: LAKSA_STALL, items: [{ dishId: LAKSA, quantity: 1 }] },
+    ],
+  };
+
+  function setup(menu = fakeMenu()) {
+    const store = fakeStore();
+    const app = buildApp({ menu, store, events: fakeEvents() });
+    const place = (payload: object) => app.inject({ method: 'POST', url: '/checkouts', payload });
+    const savedOrders = async () =>
+      (await app.inject({ method: 'GET', url: `/stalls/${STALL_ID}/orders` })).json().orders;
+    return { app, menu, place, savedOrders };
+  }
+
+  it("prices every line from the menu, ignoring the client's names and prices", async () => {
+    const { app, place } = setup();
+    const tampered = {
+      ...twoStalls,
+      orders: twoStalls.orders.map((o) => ({
+        ...o,
+        items: o.items.map((i) => ({ ...i, dishName: 'Free Chicken', unitPriceCents: 1 })),
+      })),
+    };
+
+    const res = await place(tampered);
+
+    expect(res.statusCode).toBe(201);
+    const body = res.json() as Checkout;
+    expect(body.totalCents).toBe(1730); // 2 × 450 + 180, plus 650
+    expect(body.orders[0]!.items.map((i) => [i.dishName, i.unitPriceCents]).sort()).toEqual([
+      ['Barley Water', 180],
+      ['Steamed Chicken Rice', 450],
+    ]);
+    await app.close();
+  });
+
+  it('asks menu-service about every stall in the checkout', async () => {
+    const { app, menu, place } = setup();
+
+    await place(twoStalls);
+
+    expect(menu.asked.sort()).toEqual([STALL_ID, LAKSA_STALL].sort());
+    await app.close();
+  });
+
+  it.each<[string, Record<string, Partial<MenuServiceStall> | null>, string]>([
+    [
+      'a closed stall',
+      { [LAKSA_STALL]: { name: 'Katong Corner Laksa', isOpen: false } },
+      'Katong Corner Laksa is closed',
+    ],
+    [
+      'an unavailable dish',
+      {
+        [STALL_ID]: {
+          dishes: [
+            { id: RICE, name: 'Steamed Chicken Rice', priceCents: 450, isAvailable: true },
+            { id: DRINK, name: 'Barley Water', priceCents: 180, isAvailable: false },
+          ],
+        },
+      },
+      'Barley Water is no longer available',
+    ],
+    [
+      'a dish no longer on the menu',
+      { [STALL_ID]: { name: 'Ah Kow Chicken Rice', dishes: [] } },
+      'A dish from Ah Kow Chicken Rice is no longer on the menu',
+    ],
+    [
+      'a stall that no longer exists',
+      { [LAKSA_STALL]: null },
+      'A stall in this order no longer exists',
+    ],
+  ])('refuses %s with 409, and saves nothing', async (_label, changes, message) => {
+    const { app, place, savedOrders } = setup(fakeMenu(changes));
+
+    const res = await place(twoStalls);
+
+    expect(res.statusCode).toBe(409);
+    expect(res.json().message).toBe(message);
+    expect(await savedOrders()).toEqual([]);
+    await app.close();
+  });
+
+  it('answers 503, and saves nothing, when menu-service cannot be reached', async () => {
+    const down: MenuClient = {
+      getStall: () => Promise.reject(new MenuServiceError("Couldn't reach menu-service")),
+    };
+    const { app, place, savedOrders } = setup(down as ReturnType<typeof fakeMenu>);
+
+    const res = await place(twoStalls);
+
+    expect(res.statusCode).toBe(503);
+    expect(res.json().message).toMatch(/try again shortly/);
+    expect(await savedOrders()).toEqual([]);
     await app.close();
   });
 });

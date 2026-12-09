@@ -56,6 +56,10 @@ services:
         sync: false
       - key: CORS_ORIGINS
         sync: false
+      # Where dish names, prices and availability are checked. Free services
+      # can't receive private network traffic, so this is the public address.
+      - key: MENU_SERVICE_URL
+        value: https://stallcall-menu.onrender.com
       # 15 minutes to pay, then 5 more before unpaid orders are cancelled.
       - key: CHECKOUT_PAY_MINUTES
         value: '15'

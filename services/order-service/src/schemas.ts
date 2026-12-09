@@ -12,11 +12,8 @@ export const OrderStatusSchema = z.enum(ORDER_STATUSES);
 // One line of an order, as sent by the client.
 const OrderItemInputSchema = z.object({
   dishId: z.uuid(),
-  // TODO(menu-check): dishName and unitPriceCents are taken from the
-  // client for now. Later, look them up in menu-service so a client can't
-  // set its own prices. (No calls between services yet.)
-  dishName: z.string().trim().min(1).max(100),
-  unitPriceCents: z.int().positive().max(100_000).describe('SGD in integer cents'),
+  // No name or price: order-service looks both up in menu-service, so a client
+  // can't set its own prices (see menu-check.ts). Extra fields are ignored.
   quantity: z.int().min(1).max(20),
   notes: z.string().trim().max(200).default('').describe('e.g. "no chilli"'),
 });
@@ -124,3 +121,19 @@ export type CreateCheckoutBody = z.output<typeof CreateCheckoutBodySchema>;
 export type Checkout = z.infer<typeof CheckoutSchema>;
 export type Order = z.infer<typeof OrderSchema>;
 export type OrderStatus = z.infer<typeof OrderStatusSchema>;
+
+// What order-service needs from menu-service's GET /stalls/:id.
+export const MenuServiceStallSchema = z.object({
+  id: z.uuid(),
+  name: z.string(),
+  isOpen: z.boolean(),
+  dishes: z.array(
+    z.object({
+      id: z.uuid(),
+      name: z.string(),
+      priceCents: z.int().nonnegative(),
+      isAvailable: z.boolean(),
+    }),
+  ),
+});
+export type MenuServiceStall = z.infer<typeof MenuServiceStallSchema>;

@@ -9,17 +9,15 @@
 //
 //   node scripts/e2e-payment.mjs
 //
-// Each service's address can be changed with ORDER_SERVICE_URL,
-// PAYMENT_SERVICE_URL and NOTIFICATION_SERVICE_URL. Plain Node, no packages.
+// Each service's address can be changed with MENU_SERVICE_URL,
+// ORDER_SERVICE_URL, PAYMENT_SERVICE_URL and NOTIFICATION_SERVICE_URL. Plain
+// Node, no packages. The menu must have at least two open stalls (the seed does).
 
+const MENU = process.env.MENU_SERVICE_URL ?? 'http://localhost:4001';
 const ORDER = process.env.ORDER_SERVICE_URL ?? 'http://localhost:4002';
 const PAYMENT = process.env.PAYMENT_SERVICE_URL ?? 'http://localhost:4003';
 const LIVE = process.env.NOTIFICATION_SERVICE_URL ?? 'http://localhost:4004';
 
-// Two stalls, as the customer app would send them. menu-service isn't needed:
-// order-service takes the dish names and prices as given (TODO(menu-check)).
-const STALL_A = '6f1c2a4e-0000-4000-8000-0000000000e1';
-const STALL_B = '6f1c2a4e-0000-4000-8000-0000000000e2';
 const CUSTOMER = 'E2E check';
 
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
@@ -122,27 +120,28 @@ async function watchCheckout(checkoutId) {
   };
 }
 
-function placeCheckout() {
+// Two open stalls from the real menu and an available dish from each: what a
+// customer could order right now. order-service prices them from the menu.
+async function pickDishes() {
+  const { stalls } = await expectStatus(200, 'GET', `${MENU}/stalls`);
+  const picked = [];
+  for (const { id, isOpen } of stalls) {
+    if (!isOpen) continue;
+    const stall = await expectStatus(200, 'GET', `${MENU}/stalls/${id}`);
+    const dish = stall.dishes.find((d) => d.isAvailable);
+    if (dish) picked.push({ stall, dish });
+    if (picked.length === 2) return picked;
+  }
+  throw new Error('The menu needs at least two open stalls with a dish available');
+}
+
+// Two of the first dish and one of the second.
+function placeCheckout([first, second]) {
   return expectStatus(201, 'POST', `${ORDER}/checkouts`, {
     customerName: CUSTOMER,
     orders: [
-      {
-        stallId: STALL_A,
-        items: [
-          {
-            dishId: crypto.randomUUID(),
-            dishName: 'Chicken Rice',
-            unitPriceCents: 450,
-            quantity: 2,
-          },
-        ],
-      },
-      {
-        stallId: STALL_B,
-        items: [
-          { dishId: crypto.randomUUID(), dishName: 'Laksa', unitPriceCents: 650, quantity: 1 },
-        ],
-      },
+      { stallId: first.stall.id, items: [{ dishId: first.dish.id, quantity: 2 }] },
+      { stallId: second.stall.id, items: [{ dishId: second.dish.id, quantity: 1 }] },
     ],
   });
 }
@@ -154,13 +153,15 @@ const statuses = async (checkoutId) =>
 
 async function main() {
   console.log('Waiting for the services');
+  await waitForHealth('menu-service', MENU);
   await waitForHealth('order-service', ORDER);
   await waitForHealth('payment-service', PAYMENT);
   await waitForHealth('notification-service', LIVE);
 
   // Placed first, so its deadline runs out while the main flow is checked.
   console.log('Another customer places orders, starts paying, and walks away');
-  const abandoned = await placeCheckout();
+  const dishes = await pickDishes();
+  const abandoned = await placeCheckout(dishes);
   const abandonedPayment = await expectStatus(201, 'POST', `${PAYMENT}/payments`, {
     checkoutId: abandoned.id,
   });
@@ -170,13 +171,18 @@ async function main() {
   pass(`checkout ${abandoned.id} must be paid within ${secondsToPay}s`);
 
   console.log('A customer places orders at two stalls');
-  const checkout = await placeCheckout();
-  check(checkout.totalCents === 1550, `Expected a total of 1550 cents, got ${checkout.totalCents}`);
+  const checkout = await placeCheckout(dishes);
+  const expected = 2 * dishes[0].dish.priceCents + dishes[1].dish.priceCents;
+  check(
+    checkout.totalCents === expected,
+    `Expected the menu's total of ${expected} cents, got ${checkout.totalCents}`,
+  );
   check(
     checkout.orders.every((order) => order.status === 'PENDING_PAYMENT'),
     'New orders should wait for payment',
   );
-  pass(`checkout ${checkout.id}: 2 orders awaiting payment, S$15.50 in total`);
+  const total = (expected / 100).toFixed(2);
+  pass(`checkout ${checkout.id}: 2 orders awaiting payment, S$${total} as the menu prices them`);
   const stream = await watchCheckout(checkout.id);
   pass('the tracker is listening for live updates');
 
@@ -229,7 +235,7 @@ async function main() {
     outcome: 'decline',
   });
   pass("a finished payment can't be changed");
-  const unpaid = await placeCheckout();
+  const unpaid = await placeCheckout(dishes);
   await expectStatus(409, 'PATCH', `${ORDER}/orders/${unpaid.orders[0].id}/status`, {
     status: 'RECEIVED',
   });
