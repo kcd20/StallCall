@@ -63,12 +63,7 @@ function ReviewForm({ cart }: { cart: Cart }) {
       customerName,
       orders: groups.map(({ stallId, items }) => ({
         stallId,
-        items: items.map(({ dishId, dishName, unitPriceCents, quantity }) => ({
-          dishId,
-          dishName,
-          unitPriceCents,
-          quantity,
-        })),
+        items: items.map(({ dishId, quantity }) => ({ dishId, quantity })),
       })),
     });
   }
@@ -228,8 +223,13 @@ function EmptyOrder() {
 }
 
 function placeErrorMessage(error: Error): string {
+  // The menu changed since the cart was filled, e.g. "Katong Corner Laksa is
+  // closed" or "Barley Water is no longer available": say exactly what.
+  if (error instanceof ApiError && error.status === 409 && error.serverMessage) {
+    return `${error.serverMessage}. Update your order and try again.`;
+  }
   if (error instanceof ApiError && error.status === 400) {
-    // The server refused the order itself (e.g. a price changed); retrying won't help.
+    // The server refused the order itself; retrying won't help.
     return 'The stalls couldn’t accept this order. Check the menus and try again.';
   }
   return 'Couldn’t place your order. Check your connection and try again.';

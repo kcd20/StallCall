@@ -143,32 +143,21 @@ describe('OrderReview', () => {
     expect(await screen.findByRole('heading', { name: 'Pay' })).toBeInTheDocument();
     // Remembered on the device, so the orders can be found again after closing the app.
     expect(recentCheckouts().map((checkout) => checkout.id)).toEqual([CHECKOUT_ID]);
-    // Prices go as cents; totals are left for the server to work out.
+    // Only which dishes and how many: order-service takes names and prices
+    // from the menu, and works out the totals.
     expect(sentBody).toEqual({
       customerName: 'Mei Ling',
       orders: [
         {
           stallId: STALL_ID,
           items: [
-            {
-              dishId: 'dish-rice',
-              dishName: 'Steamed Chicken Rice',
-              unitPriceCents: 450,
-              quantity: 2,
-            },
-            {
-              dishId: 'dish-kailan',
-              dishName: 'Oyster Sauce Kailan',
-              unitPriceCents: 500,
-              quantity: 1,
-            },
+            { dishId: 'dish-rice', quantity: 2 },
+            { dishId: 'dish-kailan', quantity: 1 },
           ],
         },
         {
           stallId: LAKSA_STALL_ID,
-          items: [
-            { dishId: 'dish-laksa', dishName: 'Katong Laksa', unitPriceCents: 650, quantity: 1 },
-          ],
+          items: [{ dishId: 'dish-laksa', quantity: 1 }],
         },
       ],
     });
@@ -194,6 +183,28 @@ describe('OrderReview', () => {
     expect(screen.queryByRole('link', { name: /^View order/ })).not.toBeInTheDocument();
     // Nor is the placed order's cart still saved on the device.
     expect(localStorage.getItem('stallcall.cart')).toBeNull();
+  });
+
+  it('says exactly what changed when the menu no longer matches the order', async () => {
+    mockFetch({
+      [STALLS_URL]: serveStalls,
+      [PLACE_CHECKOUT]: () =>
+        jsonResponse(
+          { statusCode: 409, error: 'Conflict', message: 'Katong Laksa is no longer available' },
+          409,
+        ),
+    });
+    renderApp('/order', { cart: makeCart() });
+
+    const user = await enterName('Mei Ling');
+    await user.click(placeOrderButton());
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Katong Laksa is no longer available. Update your order and try again.',
+    );
+    // The cart is kept, so the customer can remove that dish and order the rest.
+    expect(screen.getAllByRole('article')).toHaveLength(3);
+    expect(placeOrderButton()).toBeEnabled();
   });
 
   it('keeps the order and explains when placing it fails', async () => {

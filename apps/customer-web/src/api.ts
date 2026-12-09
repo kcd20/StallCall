@@ -94,13 +94,13 @@ export interface Payment {
   updatedAt: string;
 }
 
-// What POST /checkouts takes: one entry per stall. No totals: the server
-// works those out.
+// What POST /checkouts takes: one entry per stall, and which dishes and how
+// many. No names, prices or totals: order-service takes those from the menu.
 export interface NewCheckout {
   customerName: string;
   orders: {
     stallId: string;
-    items: Pick<OrderItem, 'dishId' | 'dishName' | 'unitPriceCents' | 'quantity'>[];
+    items: Pick<OrderItem, 'dishId' | 'quantity'>[];
   }[];
 }
 
