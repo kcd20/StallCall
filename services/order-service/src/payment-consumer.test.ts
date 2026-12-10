@@ -30,6 +30,7 @@ function receivedOrder(orderNumber: string): Order {
     createdAt: '2026-12-08T08:59:00.000Z',
     updatedAt: '2026-12-08T09:00:00.100Z',
     items: [],
+    refund: null,
   };
 }
 

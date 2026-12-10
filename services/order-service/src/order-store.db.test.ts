@@ -51,6 +51,7 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
       });
 
       expect(order).toMatchObject({
+        refund: null,
         stallId: STALL,
         checkoutId: expect.any(String),
         customerName: 'Mei Ling',
@@ -294,8 +295,10 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
       await pay(paid.id);
       const order = paid.orders[0]!;
 
-      await store.updateStatus(order.id, 'RECEIVED', 'CANCELLED');
+      const cancelled = await store.updateStatus(order.id, 'RECEIVED', 'CANCELLED');
 
+      // The answer (what the stall's board gets back) shows the refund owed.
+      expect(cancelled?.refund).toEqual({ status: 'PENDING', amountCents: 450, refundedAt: null });
       expect(await refundOf(order.id)).toBe('PENDING');
       expect(await outbox()).toEqual([
         expect.objectContaining({
@@ -375,10 +378,21 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
       const order = paid.orders[0]!;
       await store.updateStatus(order.id, 'RECEIVED', 'CANCELLED');
 
+      // The API shows it on its way, then done.
+      expect((await store.getOrder(order.id))?.refund).toEqual({
+        status: 'PENDING',
+        amountCents: 450,
+        refundedAt: null,
+      });
       expect(await store.markRefunded(order.id)).toBe(true);
-      const row = await db.order.findUnique({ where: { id: order.id } });
-      expect(row?.refundStatus).toBe('REFUNDED');
-      expect(row?.refundedAt).toBeInstanceOf(Date);
+      expect((await store.getOrder(order.id))?.refund).toEqual({
+        status: 'REFUNDED',
+        amountCents: 450,
+        refundedAt: expect.stringMatching(/Z$/),
+      });
+      // Also in its checkout.
+      const inCheckout = (await store.getCheckout(paid.id))?.orders.find((o) => o.id === order.id);
+      expect(inCheckout?.refund?.status).toBe('REFUNDED');
       // Again (delivered twice), or for an order with no refund owed: nothing.
       expect(await store.markRefunded(order.id)).toBe(false);
       expect(await store.markRefunded(paid.orders[1]!.id)).toBe(false);

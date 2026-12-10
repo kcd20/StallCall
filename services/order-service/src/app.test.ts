@@ -27,6 +27,7 @@ function fakeStore(): OrderStore {
       createdAt: now,
       updatedAt: now,
       items: items.map((item) => ({ id: crypto.randomUUID(), ...item })),
+      refund: null,
     };
     orders.push(created);
     return created;
@@ -67,6 +68,10 @@ function fakeStore(): OrderStore {
       const order = orders.find((o) => o.id === id);
       if (!order || order.status !== from) return null; // same rule as the real store
       order.status = to;
+      // Same as the real store: cancelling a paid order owes a refund.
+      if (to === 'CANCELLED' && from !== 'PENDING_PAYMENT') {
+        order.refund = { status: 'PENDING', amountCents: order.totalCents, refundedAt: null };
+      }
       return { ...order };
     },
     // The routes never call these (the payment consumer and the expiry job
@@ -303,6 +308,20 @@ describe('PATCH /orders/:id/status', () => {
     await setStatus(withOutbox, other.id, 'CANCELLED');
     expect(outbox.nudge).toHaveBeenCalledOnce();
     await withOutbox.close();
+  });
+
+  it('shows the refund owed when a paid order is cancelled', async () => {
+    const order = await placeOrder(app);
+    expect(order.refund).toBeNull();
+    await markPaid(store, order.id);
+
+    const res = await setStatus(app, order.id, 'CANCELLED');
+
+    expect(res.json().refund).toEqual({
+      status: 'PENDING',
+      amountCents: order.totalCents,
+      refundedAt: null,
+    });
   });
 
   it('still lets an unpaid order be cancelled', async () => {

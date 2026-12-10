@@ -81,15 +81,37 @@ const orderFields = {
     },
     orderBy: { dishName: 'asc' },
   },
+  refundStatus: true,
+  refundedAt: true,
 } as const;
 
 // Prisma gives Date objects; the API sends ISO 8601 strings in UTC,
-// e.g. "2026-12-07T06:48:00.000Z".
-function toApi<T extends { createdAt: Date; updatedAt: Date }>(row: T) {
-  return { ...row, createdAt: row.createdAt.toISOString(), updatedAt: row.updatedAt.toISOString() };
+// e.g. "2026-12-07T06:48:00.000Z". The refund columns become one `refund`
+// (null when none is owed): always the order's whole total.
+interface OrderRow {
+  createdAt: Date;
+  updatedAt: Date;
+  totalCents: number;
+  refundStatus: 'PENDING' | 'REFUNDED' | null;
+  refundedAt: Date | null;
 }
 
-function checkoutToApi<O extends { createdAt: Date; updatedAt: Date }>(row: {
+function toApi<T extends OrderRow>({ refundStatus, refundedAt, ...row }: T) {
+  return {
+    ...row,
+    createdAt: row.createdAt.toISOString(),
+    updatedAt: row.updatedAt.toISOString(),
+    refund: refundStatus
+      ? {
+          status: refundStatus,
+          amountCents: row.totalCents,
+          refundedAt: refundedAt?.toISOString() ?? null,
+        }
+      : null,
+  };
+}
+
+function checkoutToApi<O extends OrderRow>(row: {
   id: string;
   totalCents: number;
   createdAt: Date;
@@ -102,7 +124,7 @@ function checkoutToApi<O extends { createdAt: Date; updatedAt: Date }>(row: {
     createdAt: row.createdAt.toISOString(),
     expiresAt: row.expiresAt.toISOString(),
     expiredAt: row.expiredAt?.toISOString() ?? null,
-    orders: row.orders.map(toApi),
+    orders: row.orders.map((order) => toApi(order)),
   };
 }
 
@@ -217,15 +239,21 @@ export function createPrismaOrderStore(db: Db): OrderStore {
         // Cancelling an order that was paid for (anything past
         // PENDING_PAYMENT): its money goes back. Orders placed outside a
         // checkout were never paid through payment-service, so nothing to refund.
-        const row = await tx.order.findUniqueOrThrow({ where: { id }, select: orderFields });
-        if (to === 'CANCELLED' && from !== 'PENDING_PAYMENT' && row.checkoutId) {
-          await requestRefund(
-            tx,
-            { id, checkoutId: row.checkoutId, totalCents: row.totalCents },
-            REFUND_REASONS.cancelledByStall,
-          );
+        if (to === 'CANCELLED' && from !== 'PENDING_PAYMENT') {
+          const { checkoutId, totalCents } = await tx.order.findUniqueOrThrow({
+            where: { id },
+            select: { checkoutId: true, totalCents: true },
+          });
+          if (checkoutId) {
+            await requestRefund(
+              tx,
+              { id, checkoutId, totalCents },
+              REFUND_REASONS.cancelledByStall,
+            );
+          }
         }
-        return toApi(row);
+        // Read after any refund, so the answer shows it.
+        return toApi(await tx.order.findUniqueOrThrow({ where: { id }, select: orderFields }));
       });
     },
 

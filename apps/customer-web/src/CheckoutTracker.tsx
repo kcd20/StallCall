@@ -15,7 +15,7 @@ import { formatTime, isPastDeadline } from './deadline.ts';
 import { Message } from './Message.tsx';
 import { formatPrice } from './money.ts';
 import { OfflineBanner } from './OfflineBanner.tsx';
-import { checkoutPollInterval, isFinal } from './order-progress.ts';
+import { checkoutPollInterval, isFinal, isSettled, refundText } from './order-progress.ts';
 import { useLiveStream } from './useLiveStream.ts';
 import { useNow } from './useNow.ts';
 import styles from './CheckoutTracker.module.css';
@@ -45,11 +45,7 @@ export function CheckoutTracker() {
   const checkout = useQuery({
     queryKey,
     queryFn: () => fetchCheckout(checkoutId),
-    refetchInterval: (query) =>
-      checkoutPollInterval(
-        query.state.data?.orders.map((order) => order.status),
-        streaming,
-      ),
+    refetchInterval: (query) => checkoutPollInterval(query.state.data?.orders, streaming),
   });
   // Stall names and numbers, usually cached from the stall list already.
   const stalls = useQuery({ queryKey: ['stalls'], queryFn: fetchStalls });
@@ -153,7 +149,7 @@ export function CheckoutTracker() {
         ))}
       </ul>
 
-      {!orders.every((order) => isFinal(order.status)) && (
+      {!orders.every(isSettled) && (
         <p className={styles.foot}>This page updates by itself. Keep it open.</p>
       )}
     </div>
@@ -166,7 +162,12 @@ function StallOrderCard({ order, stall }: { order: Order; stall: Stall | undefin
   return (
     // A ticket stub, as in the design: the number to listen for on top, then a
     // dashed tear line, then what's in the order.
-    <article className={styles.card} data-status={order.status} aria-label={name}>
+    <article
+      className={styles.card}
+      data-status={order.status}
+      data-refund={order.refund?.status}
+      aria-label={name}
+    >
       <div className={styles.stub}>
         <div className={styles.cardTop}>
           <span className={styles.kicker}>Your number</span>
@@ -178,6 +179,12 @@ function StallOrderCard({ order, stall }: { order: Order; stall: Stall | undefin
           {stall && <span className={styles.meta}> · {stall.stallNumber}</span>}
         </h2>
       </div>
+
+      {order.refund && (
+        <p className={styles.refund} data-status={order.refund.status}>
+          {refundText(order.refund)}
+        </p>
+      )}
 
       {order.status === 'READY' && (
         <p className={styles.ready}>Ready! Collect at {stall?.stallNumber ?? 'the stall'}</p>

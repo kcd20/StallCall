@@ -162,11 +162,12 @@ jobs:
           start notification-service 4004
 
       # Up is not enough: an event published before a queue is listening is
-      # dropped, so wait until both consumers say they are listening.
+      # dropped, so wait until every consumer says it is listening.
       - name: Wait until the services listen to RabbitMQ
         run: |
           for i in $(seq 1 60); do
             if grep -q 'Listening for payments' e2e-logs/order-service.log 2>/dev/null &&
+               grep -q 'Listening for refund requests' e2e-logs/payment-service.log 2>/dev/null &&
                grep -q 'Listening for order changes' e2e-logs/notification-service.log 2>/dev/null; then
               exit 0
             fi

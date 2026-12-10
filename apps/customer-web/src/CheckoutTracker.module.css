@@ -109,7 +109,7 @@
 }
 
 .card[data-status='COLLECTED'],
-.card[data-status='CANCELLED'] {
+.card[data-status='CANCELLED']:not([data-refund]) {
   opacity: 0.6;
 }
 
@@ -224,6 +224,23 @@
   font-weight: 500;
   font-size: 13px;
   color: var(--color-ink-muted);
+}
+
+/* Money going back for a cancelled order: on its way, then done (green). */
+.refund {
+  align-self: flex-start;
+  margin: 8px 0 0;
+  padding: 8px 14px;
+  border-radius: 14px;
+  background: var(--color-sunk);
+  color: var(--color-ink);
+  font-weight: 700;
+  font-size: 15px;
+}
+
+.refund[data-status='REFUNDED'] {
+  background: var(--color-ready-soft);
+  color: var(--color-ready-ink);
 }
 
 .srOnly {

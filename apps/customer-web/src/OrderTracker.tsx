@@ -15,7 +15,15 @@ import { BackLink } from './BackLink.tsx';
 import { Message } from './Message.tsx';
 import { OfflineBanner } from './OfflineBanner.tsx';
 import { formatPrice } from './money.ts';
-import { isFinal, pollInterval, STEPS, stepState, type Step } from './order-progress.ts';
+import {
+  isFinal,
+  isSettled,
+  pollInterval,
+  refundText,
+  STEPS,
+  stepState,
+  type Step,
+} from './order-progress.ts';
 import { useLiveStream } from './useLiveStream.ts';
 import styles from './OrderTracker.module.css';
 
@@ -40,7 +48,7 @@ export function OrderTracker() {
   const order = useQuery({
     queryKey,
     queryFn: () => fetchOrder(orderId),
-    refetchInterval: (query) => pollInterval(query.state.data?.status, streaming),
+    refetchInterval: (query) => pollInterval(query.state.data, streaming),
   });
   const stallId = order.data?.stallId;
   const stall = useQuery({
@@ -113,7 +121,10 @@ function Tracker({ order, stall, expired, offline, updatedAt }: TrackerProps) {
     ? {
         eyebrow: 'This order was',
         big: 'Not paid in time',
-        sub: 'It was cancelled, and you haven’t been charged.',
+        // A payment that came through after the deadline goes back.
+        sub: order.refund
+          ? 'It was cancelled, and your payment, which came too late, is going back to you.'
+          : 'It was cancelled, and you haven’t been charged.',
       }
     : describe(order.status, stall);
 
@@ -151,6 +162,11 @@ function Tracker({ order, stall, expired, offline, updatedAt }: TrackerProps) {
         <span className={styles.eyebrow}>{headline.eyebrow}</span>
         <span className={styles.big}>{headline.big}</span>
         <span className={styles.sub}>{headline.sub}</span>
+        {order.refund && (
+          <p className={styles.refund} data-status={order.refund.status}>
+            {refundText(order.refund)}
+          </p>
+        )}
         {order.status === 'PENDING_PAYMENT' && order.checkoutId && (
           <Link to={`/checkouts/${order.checkoutId}/pay`} className={styles.payLink}>
             Pay now
@@ -197,7 +213,7 @@ function Tracker({ order, stall, expired, offline, updatedAt }: TrackerProps) {
         </p>
       </section>
 
-      {!isFinal(order.status) && (
+      {!isSettled(order) && (
         <p className={styles.foot}>This page updates by itself. Keep it open.</p>
       )}
     </div>

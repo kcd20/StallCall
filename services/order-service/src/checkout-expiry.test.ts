@@ -18,6 +18,7 @@ function cancelledOrder(orderNumber: string): Order {
     createdAt: '2026-12-08T09:00:00.000Z',
     updatedAt: '2026-12-08T09:20:00.000Z',
     items: [],
+    refund: null,
   };
 }
 

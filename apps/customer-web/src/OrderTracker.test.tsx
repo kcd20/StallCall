@@ -64,6 +64,26 @@ describe('OrderTracker', () => {
     );
   });
 
+  it('says a payment that came too late is going back', async () => {
+    const refund = { status: 'PENDING', amountCents: 1400, refundedAt: null } as const;
+    mockFetch({
+      [ORDER_URL]: () =>
+        jsonResponse(makeOrder({ status: 'CANCELLED', checkoutId: CHECKOUT_ID, refund })),
+      [STALL_URL]: () => jsonResponse(makeStall()),
+      [`/api/order/checkouts/${CHECKOUT_ID}`]: () =>
+        jsonResponse({ ...makeCheckout(), expiredAt: '2099-01-01T09:47:00.000Z' }),
+    });
+
+    renderApp(`/orders/${ORDER_ID}`);
+
+    const card = await screen.findByRole('region', { name: 'Order status' });
+    expect(await within(card).findByText('Refund of S$14.00 on its way')).toBeInTheDocument();
+    expect(card).toHaveTextContent('your payment, which came too late, is going back to you');
+    expect(card).not.toHaveTextContent('haven’t been charged');
+    // Still updating until the refund is done.
+    expect(screen.getByText(/updates by itself/)).toBeInTheDocument();
+  });
+
   it('says when an order was cancelled for not being paid in time', async () => {
     mockFetch({
       [ORDER_URL]: () => jsonResponse(makeOrder({ status: 'CANCELLED', checkoutId: CHECKOUT_ID })),

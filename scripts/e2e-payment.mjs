@@ -1,7 +1,8 @@
-// End-to-end check of paying for an order, against the real running services:
-// order-service, payment-service and notification-service, with Postgres and
-// RabbitMQ between them. CI's e2e job starts them and runs this; it plays the
-// customer and fails loudly if any step goes wrong.
+// End-to-end check of paying for an order, and of the refund when a stall
+// cancels a paid one, against the real running services: order-service,
+// payment-service and notification-service, with Postgres and RabbitMQ
+// between them. CI's e2e job starts them and runs this; it plays the customer
+// (and the stall) and fails loudly if any step goes wrong.
 //
 // It also checks that a checkout nobody pays for expires. That waits for the
 // real deadline, so it only runs when the services give customers a minute
@@ -226,6 +227,29 @@ async function main() {
   await stream.stop();
   pass("the customer's tracker heard about both orders live");
 
+  console.log('One stall cancels its paid order: that money goes back');
+  const [kept, cancelled] = checkout.orders;
+  const afterCancel = await expectStatus(200, 'PATCH', `${ORDER}/orders/${cancelled.id}/status`, {
+    status: 'CANCELLED',
+  });
+  check(
+    afterCancel.refund?.amountCents === cancelled.totalCents,
+    `Cancelling should owe the order's ${cancelled.totalCents} cents back, got ${JSON.stringify(afterCancel.refund)}`,
+  );
+  pass(`a refund of S$${(cancelled.totalCents / 100).toFixed(2)} is owed at once`);
+  const refundStarted = Date.now();
+  await eventually('payment-service to make the refund', async () => {
+    const order = await expectStatus(200, 'GET', `${ORDER}/orders/${cancelled.id}`);
+    return order.refund?.status === 'REFUNDED';
+  });
+  pass(`refunded ${Date.now() - refundStarted} ms later, via RabbitMQ and payment-service`);
+  const other = await expectStatus(200, 'GET', `${ORDER}/orders/${kept.id}`);
+  check(
+    other.status === 'RECEIVED' && other.refund === null,
+    `The other stall's order should be untouched, got ${other.status} ${JSON.stringify(other.refund)}`,
+  );
+  pass("the other stall's order carries on, with nothing refunded");
+
   console.log('Safety rules');
   const again = await expectStatus(409, 'POST', `${PAYMENT}/payments`, {
     checkoutId: checkout.id,
@@ -289,7 +313,7 @@ async function main() {
     pass("the customer's tracker heard about it live");
   }
 
-  console.log('\nThe payment flow works end to end.');
+  console.log('\nPaying and refunding work end to end.');
 }
 
 try {

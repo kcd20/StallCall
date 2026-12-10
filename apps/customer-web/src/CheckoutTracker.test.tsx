@@ -165,6 +165,39 @@ describe('CheckoutTracker', () => {
     expect(await screen.findByText('1 of 2 ready to collect')).toBeInTheDocument();
   });
 
+  it("shows a cancelled order's refund on its way, then done", async () => {
+    vi.useFakeTimers({ shouldAdvanceTime: true });
+    // The laksa stall cancelled its order after the customer paid.
+    const withRefund = (status: 'PENDING' | 'REFUNDED') => {
+      const checkout = makeCheckout(['PREPARING', 'CANCELLED']);
+      checkout.orders[1]!.refund = {
+        status,
+        amountCents: 650,
+        refundedAt: status === 'REFUNDED' ? '2026-12-07T04:20:00.000Z' : null,
+      };
+      return checkout;
+    };
+    mockFetch({
+      [CHECKOUT_URL]: [
+        () => jsonResponse(withRefund('PENDING')),
+        () => jsonResponse(withRefund('REFUNDED')),
+      ],
+      [STALLS_URL]: serveStalls,
+    });
+    renderApp(`/checkouts/${CHECKOUT_ID}`);
+
+    const laksa = await screen.findByRole('article', { name: 'Katong Laksa' });
+    expect(laksa).toHaveTextContent('Refund of S$6.50 on its way');
+
+    // A refund isn't announced on the live stream: it's polled for, often.
+    await vi.advanceTimersByTimeAsync(POLL_INTERVAL_MS);
+    expect(
+      await within(screen.getByRole('article', { name: 'Katong Laksa' })).findByText(
+        'S$6.50 refunded',
+      ),
+    ).toBeInTheDocument();
+  });
+
   it('only asks every 30 seconds while the stream is up', async () => {
     vi.useFakeTimers({ shouldAdvanceTime: true });
     const fetch = mockFetch({

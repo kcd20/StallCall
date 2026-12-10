@@ -33,14 +33,15 @@ move it along with **Start → Mark ready**, and the customer's tracker updates 
 
 - **Four services, each owning its data.** One Postgres database, one schema per service, no
   cross-schema foreign keys; services talk over REST and RabbitMQ events.
-- **Payments that can't get lost.** The payment result and its event are written in one
-  transaction (transactional outbox) and relayed to RabbitMQ; consumers are idempotent.
+- **Payments and refunds that can't get lost.** A payment's result, or a refund request, is
+  written in the same transaction as its event (transactional outbox) and relayed to RabbitMQ;
+  consumers are idempotent. A stall cancelling a paid order refunds it, once, automatically.
 - **Live updates** from RabbitMQ to the browser over Server-Sent Events, with polling as a
   safety net.
 - **Unpaid checkouts expire** without racing payments: both paths lock the checkout row.
-- **Tested at every level**, about 490 tests: unit and component tests, store tests against real
-  Postgres, consumer and publisher tests against real RabbitMQ, and an end-to-end payment check
-  in CI.
+- **Tested at every level**, about 550 tests: unit and component tests, store tests against real
+  Postgres, consumer and publisher tests against real RabbitMQ, and an end-to-end payment and
+  refund check in CI.
 - **Deployed for free** with CI-gated deploys: GitHub Actions, Render, Neon, CloudAMQP and
   Cloudflare.
 
@@ -68,8 +69,8 @@ flowchart TB
 
   subgraph Services["Services, talking over REST and RabbitMQ events"]
     MENU["menu-service<br/>stalls, dishes"]
-    PAY["payment-service<br/>payments, outbox"]
-    ORDER["order-service<br/>checkouts, orders"]
+    PAY["payment-service<br/>payments, refunds, outbox"]
+    ORDER["order-service<br/>checkouts, orders, outbox"]
     NOTIFY["notification-service<br/>live updates"]
     MQ{{"RabbitMQ<br/>stallcall.events"}}
   end
@@ -84,9 +85,10 @@ flowchart TB
   NOTIFY -. "Server-Sent Events" .-> Apps
   PAY -- "REST: checkout total" --> ORDER
   ORDER -- "REST: dish prices" --> MENU
-  PAY -- "PaymentSucceeded, PaymentFailed" --> MQ
-  ORDER -- "OrderStatusChanged" --> MQ
-  MQ -- "PaymentSucceeded" --> ORDER
+  PAY -- "PaymentSucceeded, PaymentFailed, RefundSucceeded" --> MQ
+  ORDER -- "OrderStatusChanged, RefundRequested" --> MQ
+  MQ -- "PaymentSucceeded, RefundSucceeded" --> ORDER
+  MQ -- "RefundRequested" --> PAY
   MQ -- "OrderStatusChanged" --> NOTIFY
   MENU --> MS
   PAY --> PS
@@ -99,7 +101,7 @@ flowchart TB
 | `apps/stall-dashboard` | A stall's live board: New → Preparing → Ready → Collected       | the chosen stall in `localStorage`       |
 | `menu-service`         | Stalls, dishes, open or closed, dish photos                     | schema `menu`                            |
 | `order-service`        | Checkouts priced from the menu, orders, the status state machine | schema `orders`                          |
-| `payment-service`      | Payments behind a `PaymentProvider` interface, outbox relay     | schema `payments`                        |
+| `payment-service`      | Payments and refunds behind a `PaymentProvider` interface       | schema `payments`                        |
 | `notification-service` | Turns `OrderStatusChanged` into Server-Sent Events for browsers | nothing (stateless)                      |
 | `packages/shared`      | The contract (Zod schemas for every event and REST body), the outbox relay |                                          |
 | `packages/ui`          | Shared React components and design tokens                       |                                          |
@@ -108,7 +110,7 @@ flowchart TB
   order-service pricing each dish from menu-service, and payment-service asking order-service for
   a checkout's total.
 - **Asynchronous events** for everything that reacts to a change: a payment moving orders to the
-  kitchen, and status changes reaching open screens. Event payloads are Zod schemas in
+  kitchen, a cancelled paid order being refunded, and status changes reaching open screens. Event payloads are Zod schemas in
   `@stallcall/shared`, validated when published and when consumed.
 - **One definition of each REST body.** Stalls, orders, checkouts and payments are Zod schemas in
   `@stallcall/shared`. The services validate requests and responses with them and generate their
@@ -160,6 +162,7 @@ classDiagram
       +String customerName
       +OrderStatus status
       +Int totalCents
+      +RefundStatus refundStatus
     }
     class OrderItem {
       +UUID dishId
@@ -194,6 +197,13 @@ classDiagram
       SUCCEEDED
       FAILED
     }
+    class Refund {
+      +UUID id
+      +String orderId
+      +Int amountCents
+      +RefundStatus status
+      +String reason
+    }
     class OutboxEvent {
       +UUID id
       +String type
@@ -213,6 +223,8 @@ classDiagram
   Order ..> Stall : stallId
   OrderItem ..> Dish : dishId
   Payment ..> OutboxEvent : result saved with its event
+  Payment "1" *-- "0..*" Refund : one per cancelled order
+  Refund ..> Order : orderId
 ```
 
 - **A checkout** is one customer paying once for orders at several stalls. Each stall gets its
@@ -222,6 +234,9 @@ classDiagram
   closed stall or an unavailable dish (`409`), and works out the totals.
 - **A checkout has at most one pending or succeeded payment**, enforced by a partial unique
   index. A declined payment is `FAILED`, and paying again creates a new one.
+- **Refunds are per order**, because a payment covers several stalls: a cancelled order gets its
+  own total back, at most once (`orderId` is unique), and a payment's refunds never add up to more
+  than was paid. Both services have an outbox, each in its own schema.
 
 ### payment-service internals
 
@@ -236,6 +251,7 @@ classDiagram
     <<interface>>
     +name: mock or stripe
     +createPayment(checkoutId, amountCents, currency)
+    +refund(providerPaymentId, amountCents, idempotencyKey)
     +handleWebhook(rawBody, headers)
   }
   class Routes {
@@ -256,6 +272,15 @@ classDiagram
   class OrderClient {
     <<interface>>
     +getCheckout(id)
+  }
+  class RefundConsumer {
+    queue payment-service.refunds
+    +handle(RefundRequested)
+  }
+  class RefundStore {
+    <<interface>>
+    +start(orderId, checkoutId, amountCents)
+    +complete(id, providerRefundId)
   }
   class OutboxRelay {
     +start()
@@ -286,10 +311,14 @@ classDiagram
   OutboxRelay --> EventPublisher : RabbitMQ, with confirms
   OutboxRelay --> OutboxTable : reads unsent events
   OutboxCleanup --> OutboxTable : deletes old sent events
+  RefundConsumer --> RefundStore
+  RefundConsumer --> PaymentProvider : refund
+  RefundConsumer --> OutboxRelay : nudge after a refund
 ```
 
 `OutboxRelay` and `OutboxCleanup` live in `@stallcall/shared/outbox` and know nothing about
 payments: a service hands them its own `OutboxTable` and the Zod schema its events must fit.
+order-service runs the same two over its own outbox, for refund requests.
 
 Every dependency is passed in (`buildApp({ store, orders, provider, outbox })`), so tests use
 in-memory fakes for the routes and the real Prisma store against Postgres for the store.
@@ -306,7 +335,7 @@ stateDiagram-v2
   PENDING_PAYMENT --> RECEIVED : PaymentSucceeded event (payment only)
   PENDING_PAYMENT --> CANCELLED : not paid in time (expiry job)
   RECEIVED --> PREPARING : stall taps Start
-  RECEIVED --> CANCELLED : stall cancels
+  RECEIVED --> CANCELLED : stall cancels (refunded)
   PREPARING --> READY : Mark ready
   READY --> COLLECTED : Collected
   COLLECTED --> [*]
@@ -315,6 +344,8 @@ stateDiagram-v2
 
 - **Only a payment can send an order to the kitchen.** The REST API refuses
   `PENDING_PAYMENT → RECEIVED`, and the stall dashboard doesn't show unpaid orders at all.
+- **Cancelling a paid order refunds it.** The refund request is saved with the cancellation (see
+  flow 4); the order shows `refund: PENDING`, then `REFUNDED`.
 - **A refused move is a `409 Conflict`** with a readable reason, such as
   "Cannot move an order from RECEIVED to READY; allowed next: PREPARING, CANCELLED".
 
@@ -423,7 +454,43 @@ sequenceDiagram
 - **The 5-minute grace period** gives a payment finished just before the deadline time for its
   event to arrive, for example while RabbitMQ is briefly down.
 - **Paying and expiring both lock the checkout row,** so a checkout ends up either wholly paid or
-  wholly expired. A payment that still arrives after expiry is logged as needing a refund.
+  wholly expired. A payment that still arrives after expiry is refunded, as in flow 4.
+
+### 4. A stall cancels a paid order
+
+The refund crosses both services. Each step saves its event in the same transaction as its own
+change, so the money can't be lost between them, and each consumer can safely see a message twice.
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant SD as stall-dashboard
+  participant O as order-service
+  participant MQ as RabbitMQ
+  participant P as payment-service
+  participant Prov as PaymentProvider
+
+  SD->>O: PATCH /orders/{id}/status CANCELLED
+  O->>O: one transaction: CANCELLED, refund PENDING, RefundRequested into the outbox
+  O-->>SD: 200, refund PENDING
+  O->>MQ: outbox relay publishes RefundRequested
+  MQ->>P: payment-service.refunds queue
+  P->>P: lock the payment, check the total, record the refund (once per order)
+  P->>Prov: refund(amount, idempotencyKey = refund id)
+  Prov-->>P: refunded
+  P->>P: one transaction: SUCCEEDED, RefundSucceeded into the outbox
+  P->>MQ: outbox relay publishes RefundSucceeded
+  MQ->>O: order-service.payments queue
+  O->>O: refund REFUNDED
+  Note over SD,O: the customer's tracker polls while a refund is on its way
+```
+
+- **Never twice:** the refund is recorded once per order, the provider gets the same idempotency
+  key on every retry, and only the first completion counts.
+- **Never more than was paid:** refunds for one payment take turns on the payment's row lock
+  before checking the running total.
+- **Failures retry:** if the provider or a database is down, the message goes back on the queue
+  and is tried again.
 
 ## Design decisions and trade-offs
 
@@ -431,7 +498,7 @@ sequenceDiagram
 | --- | --- | --- |
 | **One database, one schema per service** | Each service owns its data and migrations; one Postgres keeps hosting simple and free. | No cross-service joins or foreign keys: data is copied (dish name and price) or fetched by API. |
 | **REST for questions, events for reactions** | Callers that need an answer get one now; services that react to a change aren't coupled to the one making it. | Eventual consistency, so the UI must cope with "paid, orders on their way". |
-| **Transactional outbox for payment events** | A payment's result and its event are saved together, so neither can exist without the other, and RabbitMQ being down only delays delivery. | A relay to run and an outbox to clean up (sent rows are deleted after 7 days). At-least-once delivery, so consumers must be idempotent. |
+| **Transactional outbox for money events** | A payment's result, a refund request and a refund are each saved with their event, so neither can exist without the other, and RabbitMQ being down only delays delivery. One shared relay serves both services. | A relay to run and an outbox to clean up in each service (sent rows are deleted after 7 days). At-least-once delivery, so consumers must be idempotent. |
 | **Best-effort events for order status** | A missed status nudge is harmless because the apps also poll. | Not every change is guaranteed to arrive live. |
 | **Server-Sent Events carrying a nudge, not data** | One-way, plain HTTP, reconnects by itself; the app refetches from order-service, which stays the single source of truth. | An extra request per change. |
 | **Payments behind a provider interface, mocked** | Runs locally and in CI with no accounts or secrets; Stripe can be added behind the same interface. | The mock can't show real-world failures such as webhook retries. |
@@ -477,7 +544,8 @@ Smaller choices worth a look:
   that wait in a durable queue while the consumer is down.
 - **End to end** ([`scripts/e2e-payment.mjs`](scripts/e2e-payment.mjs)): CI starts the real
   services with a 15-second payment deadline and plays a customer: decline, retry, pay, check
-  that the orders reached the stalls and the live stream, and watch an abandoned checkout expire.
+  that the orders reached the stalls and the live stream, have one stall cancel and wait for the
+  refund, and watch an abandoned checkout expire.
 - **The tests were checked against deliberate bugs.** For each behaviour, the code was broken on
   purpose (for example, skipping the row lock, or not waiting for the grace period) to confirm a
   test fails.
@@ -584,11 +652,10 @@ Library; ESLint and Prettier; GitHub Actions, Docker, Render, Neon, CloudAMQP an
   PIN that returns a signed token, checked by each service). Changing the menu itself (opening or
   closing a stall, editing dishes and prices) already needs an admin key; without one configured,
   menu editing is turned off.
-- **No refunds.** A paid order that is later cancelled is only logged (`TODO(refund)`).
 - **Stripe isn't implemented.** The provider interface already has a `handleWebhook` method for
   it; the webhook route and signature checks are still to do.
 - **One database user for all services.** Separate users per schema would enforce the ownership
   rule in the database, not just by convention.
-- **The outbox relay assumes one instance** of payment-service. Several would occasionally send an
+- **The outbox relay assumes one instance** of each service. Several would occasionally send an
   event twice (harmless, consumers deduplicate), but they would need `SKIP LOCKED` claims to share
   the work.

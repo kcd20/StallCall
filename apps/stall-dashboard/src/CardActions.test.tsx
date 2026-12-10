@@ -81,6 +81,10 @@ describe('moving orders along', () => {
     renderApp(BOARD);
 
     await user.click(await screen.findByRole('button', { name: 'Cancel order A002' }));
+    // The stall is told the customer gets their money back.
+    expect(screen.getByRole('group', { name: 'Cancel order A002?' })).toHaveTextContent(
+      'S$14.00 goes back to the customer.',
+    );
     await user.click(screen.getByRole('button', { name: 'Yes, cancel' }));
 
     expect(sent).toEqual(['CANCELLED']);

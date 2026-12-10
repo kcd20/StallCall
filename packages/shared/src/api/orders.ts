@@ -53,6 +53,13 @@ export const OrderItemSchema = z.object({
   notes: z.string().describe('e.g. "no chilli"; empty when none'),
 });
 
+// Money going back for an order that was paid for, then cancelled.
+export const OrderRefundSchema = z.object({
+  status: z.enum(['PENDING', 'REFUNDED']).describe('PENDING until the payment provider confirms'),
+  amountCents: z.int().describe("The order's whole total, SGD in integer cents"),
+  refundedAt: z.iso.datetime().nullable().describe('UTC; null while PENDING'),
+});
+
 export const OrderSchema = z.object({
   id: z.uuid(),
   checkoutId: z.uuid().nullable().describe('The checkout it was placed in; null if placed alone'),
@@ -64,6 +71,7 @@ export const OrderSchema = z.object({
   createdAt: z.iso.datetime().describe('UTC'),
   updatedAt: z.iso.datetime().describe('UTC; the last status change'),
   items: z.array(OrderItemSchema),
+  refund: OrderRefundSchema.nullable().describe('null unless a paid order was cancelled'),
 });
 
 export const OrderListSchema = z.object({
@@ -88,5 +96,6 @@ export type NewCheckout = z.input<typeof CreateCheckoutBodySchema>;
 // ...and what order-service works with once defaults are filled in.
 export type CreateCheckoutBody = z.output<typeof CreateCheckoutBodySchema>;
 export type OrderItem = z.infer<typeof OrderItemSchema>;
+export type OrderRefund = z.infer<typeof OrderRefundSchema>;
 export type Order = z.infer<typeof OrderSchema>;
 export type Checkout = z.infer<typeof CheckoutSchema>;

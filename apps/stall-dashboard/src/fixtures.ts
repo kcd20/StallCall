@@ -30,6 +30,7 @@ export function makeOrder(overrides: Partial<Order> = {}): Order {
     customerName: 'Mei Ling',
     status: 'RECEIVED',
     totalCents: 1400,
+    refund: null,
     createdAt: '2026-12-07T04:10:00.000Z',
     updatedAt: '2026-12-07T04:10:00.000Z',
     items: [

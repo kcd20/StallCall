@@ -43,7 +43,11 @@ export function CardActions({ order, onConflict }: CardActionsProps) {
   if (confirmingCancel) {
     return (
       <div className={styles.confirm} role="group" aria-label={`Cancel ${label}?`}>
-        <span className={styles.confirmText}>Cancel {order.orderNumber}?</span>
+        <span className={styles.confirmText}>
+          Cancel {order.orderNumber}?
+          {/* Only paid orders can be cancelled here, so it's always refunded. */}
+          <small>{formatPrice(order.totalCents)} goes back to the customer.</small>
+        </span>
         <button
           type="button"
           className={styles.danger}
@@ -109,4 +113,9 @@ function errorMessage(error: Error): string {
     return 'This order no longer exists.';
   }
   return 'Couldn’t save. Check the connection and try again.';
+}
+
+// "S$14.00" from 1400 (SGD, integer cents).
+function formatPrice(cents: number): string {
+  return `S$${(cents / 100).toFixed(2)}`;
 }
