@@ -1,11 +1,13 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import type { OrderStatus } from '@stallcall/shared';
+import { estimatedWaitMinutes } from '@stallcall/shared/wait';
 import { Button, StatusPill } from '@stallcall/ui';
 import { Link, useParams } from 'react-router';
 import {
   ApiError,
   fetchCheckout,
   fetchOrder,
+  fetchOrdersAhead,
   fetchStall,
   orderStreamUrl,
   type Order,
@@ -56,6 +58,14 @@ export function OrderTracker() {
     queryFn: () => fetchStall(stallId!),
     enabled: stallId !== undefined, // wait until we know which stall
   });
+  // While it waits to be started: how many of the stall's orders are ahead.
+  const waiting = order.data?.status === 'RECEIVED';
+  const ahead = useQuery({
+    queryKey: ['orders-ahead', orderId],
+    queryFn: () => fetchOrdersAhead(orderId),
+    enabled: waiting,
+    refetchInterval: waiting ? 15_000 : false,
+  });
   // For a cancelled order: was it the stall, or was it not paid in time?
   const checkoutId = order.data?.checkoutId;
   const checkout = useQuery({
@@ -102,6 +112,7 @@ export function OrderTracker() {
       order={order.data}
       stall={stall.data}
       expired={!!checkout.data?.expiredAt}
+      ordersAhead={waiting ? ahead.data : undefined}
       offline={offline}
       updatedAt={order.dataUpdatedAt}
     />
@@ -112,11 +123,12 @@ interface TrackerProps {
   order: Order;
   stall: StallDetail | undefined; // still loading, or menu-service is down
   expired: boolean; // cancelled because nobody paid in time
+  ordersAhead: number | undefined; // while waiting to be started, once known
   offline: boolean;
   updatedAt: number; // when `order` last came back from the server
 }
 
-function Tracker({ order, stall, expired, offline, updatedAt }: TrackerProps) {
+function Tracker({ order, stall, expired, ordersAhead, offline, updatedAt }: TrackerProps) {
   const headline = expired
     ? {
         eyebrow: 'This order was',
@@ -126,7 +138,7 @@ function Tracker({ order, stall, expired, offline, updatedAt }: TrackerProps) {
           ? 'It was cancelled, and your payment, which came too late, is going back to you.'
           : 'It was cancelled, and you haven’t been charged.',
       }
-    : describe(order.status, stall);
+    : describe(order.status, stall, ordersAhead);
 
   return (
     <div className={styles.tracker}>
@@ -227,8 +239,18 @@ const STEP_NAMES: Record<Step, string> = {
 };
 
 // The three lines of the big status card for each status.
-function describe(status: OrderStatus, stall: StallDetail | undefined) {
-  const eta = stall ? `${stall.avgPrepMinutes} min` : 'Soon';
+function describe(
+  status: OrderStatus,
+  stall: StallDetail | undefined,
+  ordersAhead: number | undefined,
+) {
+  // Waiting to be started: the queue ahead adds to the wait, as on the menu.
+  const minutes = stall && estimatedWaitMinutes(stall.avgPrepMinutes, ordersAhead ?? 0);
+  const eta = minutes ? `${minutes} min` : 'Soon';
+  const queueLine =
+    ordersAhead && stall
+      ? `${ordersAhead} ${ordersAhead === 1 ? 'order' : 'orders'} ahead of you at ${stall.name}.`
+      : 'The stall has your order.';
   switch (status) {
     case 'PENDING_PAYMENT':
       return {
@@ -237,9 +259,16 @@ function describe(status: OrderStatus, stall: StallDetail | undefined) {
         sub: 'The stall gets your order once you pay.',
       };
     case 'RECEIVED':
-      return { eyebrow: 'Usually ready in about', big: eta, sub: 'The stall has your order.' };
-    case 'PREPARING':
-      return { eyebrow: 'Usually ready in about', big: eta, sub: 'Your food is being cooked now.' };
+      return { eyebrow: 'Usually ready in about', big: eta, sub: queueLine };
+    case 'PREPARING': {
+      // Being cooked: no queue ahead any more, just the prep time.
+      const cooking = stall ? `${stall.avgPrepMinutes} min` : 'Soon';
+      return {
+        eyebrow: 'Usually ready in about',
+        big: cooking,
+        sub: 'Your food is being cooked now.',
+      };
+    }
     case 'READY':
       return {
         eyebrow: 'Ready! Collect at',

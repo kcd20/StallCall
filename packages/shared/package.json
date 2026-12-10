@@ -13,6 +13,10 @@
     "./outbox": {
       "types": "./dist/outbox/index.d.ts",
       "default": "./dist/outbox/index.js"
+    },
+    "./wait": {
+      "types": "./dist/wait/index.d.ts",
+      "default": "./dist/wait/index.js"
     }
   },
   "files": [

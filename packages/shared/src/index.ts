@@ -5,3 +5,4 @@ export * from './api/common.js';
 export * from './api/menu.js';
 export * from './api/orders.js';
 export * from './api/payments.js';
+export * from './api/queues.js';

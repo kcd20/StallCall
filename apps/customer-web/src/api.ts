@@ -111,6 +111,23 @@ function resolveImageUrl(imageUrl: string | null): string | null {
   return imageUrl?.startsWith('/') ? `${MENU_API}${imageUrl}` : imageUrl;
 }
 
+// How many orders each stall has waiting (received or being prepared). A
+// stall that isn't in the map has none.
+export async function fetchQueues(): Promise<Map<string, number>> {
+  const { queues } = await requestJson<{ queues: { stallId: string; ordersInQueue: number }[] }>(
+    `${ORDER_API}/queues`,
+  );
+  return new Map(queues.map((queue) => [queue.stallId, queue.ordersInQueue]));
+}
+
+// How many of its stall's waiting orders are ahead of this order.
+export async function fetchOrdersAhead(orderId: string): Promise<number> {
+  const { ordersAhead } = await requestJson<{ ordersAhead: number }>(
+    `${ORDER_API}/orders/${encodeURIComponent(orderId)}/queue`,
+  );
+  return ordersAhead;
+}
+
 export function fetchOrder(id: string): Promise<Order> {
   return requestJson<Order>(`${ORDER_API}/orders/${encodeURIComponent(id)}`);
 }

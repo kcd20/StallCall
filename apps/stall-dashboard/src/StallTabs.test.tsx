@@ -181,6 +181,24 @@ describe('Settings tab', () => {
     expect(bodyOf(fetch, 'PATCH')).toEqual([{ avgPrepMinutes: 6 }, { avgPrepMinutes: 5 }]);
   });
 
+  it('shows customers’ wait as the prep time plus a minute per order in the queue', async () => {
+    mockFetch({
+      [STALL_URL]: () => jsonResponse(makeStall({ avgPrepMinutes: 8 })),
+      [ORDERS_URL]: () =>
+        jsonResponse({
+          orders: [
+            makeOrder({ status: 'RECEIVED' }),
+            makeOrder({ status: 'PREPARING' }),
+            makeOrder({ status: 'READY' }), // done cooking: not in the queue
+          ],
+        }),
+    });
+
+    renderApp(`/stalls/${STALL_ID}/settings`);
+
+    expect(await screen.findByText('~10 min')).toBeInTheDocument();
+  });
+
   it('says so when a change fails', async () => {
     serve(makeStall(), { [`PATCH ${STALL_URL}`]: () => jsonResponse({}, 500) });
     const user = userEvent.setup();

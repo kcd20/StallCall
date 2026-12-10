@@ -61,6 +61,14 @@
   margin-top: 8px;
 }
 
+/* "4 orders ahead", beside the wait. */
+.ahead {
+  margin-left: 12px;
+  font-weight: 600;
+  font-size: 14px;
+  color: var(--color-ink-muted);
+}
+
 .closed {
   height: 30px;
   padding: 0 12px;

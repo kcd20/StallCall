@@ -22,7 +22,9 @@ import {
   HealthSchema,
   OrderListSchema,
   OrderParamsSchema,
+  OrderQueueSchema,
   OrderSchema,
+  QueueListSchema,
   StallOrdersParamsSchema,
   StallOrdersQuerySchema,
   UpdateStatusBodySchema,
@@ -107,6 +109,9 @@ function routes({
 }: AppDeps): FastifyPluginAsyncZod {
   const announce = (log: FastifyBaseLogger, changes: OrderStatusChanged[]) =>
     announceEvents(events, log, changes);
+  // How far back boards and queues look: older unfinished orders were long
+  // since collected or abandoned.
+  const boardWindowStart = () => new Date(Date.now() - boardWindowHours * 60 * 60_000);
 
   return async (app) => {
     app.get(
@@ -221,9 +226,43 @@ function routes({
         orders: await store.listStallOrders(
           request.params.stallId,
           request.query.status,
-          new Date(Date.now() - boardWindowHours * 60 * 60_000),
+          boardWindowStart(),
         ),
       }),
+    );
+
+    // Public, like the menu: customers see how busy each stall is.
+    app.get(
+      '/queues',
+      {
+        schema: {
+          tags: ['queues'],
+          summary: 'How many orders each stall has waiting (received or being prepared)',
+          description:
+            'Stalls with none are left out. Only orders from the last few hours ' +
+            '(BOARD_WINDOW_HOURS) count, as on the boards. The wait customers are shown is ' +
+            'estimatedWaitMinutes in @stallcall/shared/wait.',
+          response: { 200: QueueListSchema },
+        },
+      },
+      async () => ({ queues: await store.queueSizes(boardWindowStart()) }),
+    );
+
+    app.get(
+      '/orders/:id/queue',
+      {
+        schema: {
+          tags: ['queues'],
+          summary: "How many of the stall's waiting orders are ahead of this one",
+          params: OrderParamsSchema,
+          response: { 200: OrderQueueSchema, 400: ErrorSchema, 404: ErrorSchema },
+        },
+      },
+      async (request, reply) => {
+        const ordersAhead = await store.ordersAhead(request.params.id, boardWindowStart());
+        if (ordersAhead === null) return reply.code(404).send(notFound('Order not found'));
+        return { ordersAhead };
+      },
     );
 
     // TODO(auth): only the stall that owns the order should change its status.

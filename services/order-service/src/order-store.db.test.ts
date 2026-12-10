@@ -144,6 +144,50 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
     });
   });
 
+  describe('queues', () => {
+    // A paid order at `stallId`, placed `minutesAgo` minutes ago.
+    async function waitingOrder(stallId: string, minutesAgo: number) {
+      const order = await placeOrder({ stallId });
+      await store.markCheckoutPaid(order.checkoutId!);
+      await db.order.update({
+        where: { id: order.id },
+        data: { createdAt: minutesAgo === 0 ? new Date() : minutesAgo_(minutesAgo) },
+      });
+      return order;
+    }
+    const minutesAgo_ = (m: number) => new Date(Date.now() - m * 60_000);
+    const threeHoursAgo = () => minutesAgo_(180);
+
+    it('counts orders received or being prepared, per stall, within the window', async () => {
+      const cooking = await waitingOrder(STALL, 10);
+      await store.updateStatus(cooking.id, 'RECEIVED', 'PREPARING');
+      await waitingOrder(STALL, 5);
+      await waitingOrder(OTHER_STALL, 5);
+      await waitingOrder(STALL, 240); // long abandoned: outside the window
+      const ready = await waitingOrder(STALL, 1);
+      await store.updateStatus(ready.id, 'RECEIVED', 'PREPARING');
+      await store.updateStatus(ready.id, 'PREPARING', 'READY');
+      await placeOrder(); // unpaid
+
+      expect(await store.queueSizes(threeHoursAgo())).toEqual(
+        [
+          { stallId: STALL, ordersInQueue: 2 },
+          { stallId: OTHER_STALL, ordersInQueue: 1 },
+        ].sort((a, b) => a.stallId.localeCompare(b.stallId)),
+      );
+    });
+
+    it("counts only the same stall's waiting orders placed earlier as ahead", async () => {
+      await waitingOrder(STALL, 10);
+      await waitingOrder(OTHER_STALL, 9);
+      const mine = await waitingOrder(STALL, 5);
+      await waitingOrder(STALL, 1); // placed after mine: behind
+
+      expect(await store.ordersAhead(mine.id, threeHoursAgo())).toBe(1);
+      expect(await store.ordersAhead(crypto.randomUUID(), threeHoursAgo())).toBeNull();
+    });
+  });
+
   describe('listStallOrders since', () => {
     it('leaves out orders placed before the cutoff, alone or with a status filter', async () => {
       const old = await placeOrder();

@@ -37,6 +37,10 @@ function fakeStore(): OrderStore {
     return { ...checkout, orders: orders.filter((o) => o.checkoutId === checkout.id) };
   }
 
+  const waiting = (order: Order, since: Date) =>
+    (order.status === 'RECEIVED' || order.status === 'PREPARING') &&
+    Date.parse(order.createdAt) >= since.getTime();
+
   return {
     createCheckout: async ({ customerName, totalCents, expiresAt, orders: stallOrders }) => {
       const checkout = {
@@ -78,6 +82,25 @@ function fakeStore(): OrderStore {
     // do), so the fake keeps them simple.
     markCheckoutPaid: async () => ({ outcome: 'not-found' }),
     markRefunded: async () => false,
+    // Same rules as the real store: received or preparing, since `since`.
+    queueSizes: async (since) => {
+      const counts = new Map<string, number>();
+      for (const order of orders) {
+        if (!waiting(order, since)) continue;
+        counts.set(order.stallId, (counts.get(order.stallId) ?? 0) + 1);
+      }
+      return [...counts].map(([stallId, ordersInQueue]) => ({ stallId, ordersInQueue }));
+    },
+    ordersAhead: async (id, since) => {
+      const order = orders.find((o) => o.id === id);
+      if (!order) return null;
+      return orders.filter(
+        (o) =>
+          o.stallId === order.stallId &&
+          waiting(o, since) &&
+          Date.parse(o.createdAt) < Date.parse(order.createdAt),
+      ).length;
+    },
     expireCheckouts: async () => [],
   };
 }
@@ -950,5 +973,57 @@ describe("a stall's board shows recent orders only", () => {
 
     expect((await board(app)).map((o) => o.id)).toEqual([now.id]);
     await app.close();
+  });
+});
+
+describe('queues', () => {
+  const LAKSA_STALL = '6f1c2a4e-0000-4000-8000-000000000002';
+  const store = fakeStore();
+  const app = buildApp({ menu: fakeMenu(), store, events: fakeEvents() });
+  afterAll(() => app.close());
+
+  // An order placed `minutesAgo` minutes ago (by moving the clock), then paid.
+  async function paidOrder(stallId: string, minutesAgo = 0) {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    vi.setSystemTime(Date.now() - minutesAgo * 60_000);
+    const order = await placeOrder(app, { stallId });
+    vi.useRealTimers();
+    await markPaid(store, order.id);
+    return order;
+  }
+
+  it("counts each stall's waiting orders, leaving out finished and unpaid ones", async () => {
+    const first = await paidOrder(STALL_ID, 3);
+    await paidOrder(STALL_ID, 2);
+    await paidOrder(LAKSA_STALL, 1);
+    await placeOrder(app); // not paid: not in the queue yet
+    const done = await paidOrder(STALL_ID);
+    for (const status of ['PREPARING', 'READY']) await setStatus(app, done.id, status);
+    await setStatus(app, first.id, 'PREPARING'); // still waiting for the stall
+
+    const res = await app.inject({ method: 'GET', url: '/queues' });
+
+    expect(res.statusCode).toBe(200);
+    expect(
+      (res.json().queues as { stallId: string; ordersInQueue: number }[]).sort((a, b) =>
+        a.stallId.localeCompare(b.stallId),
+      ),
+    ).toEqual(
+      [
+        { stallId: STALL_ID, ordersInQueue: 2 },
+        { stallId: LAKSA_STALL, ordersInQueue: 1 },
+      ].sort((a, b) => a.stallId.localeCompare(b.stallId)),
+    );
+  });
+
+  it('says how many orders are ahead of one', async () => {
+    const latest = await paidOrder(STALL_ID);
+
+    const res = await app.inject({ method: 'GET', url: `/orders/${latest.id}/queue` });
+
+    // The two still waiting from the test above.
+    expect(res.json()).toEqual({ ordersAhead: 2 });
+    const unknown = await app.inject({ method: 'GET', url: `/orders/${UNKNOWN_ID}/queue` });
+    expect(unknown.statusCode).toBe(404);
   });
 });

@@ -147,6 +147,25 @@ describe('StallList', () => {
     expect(screen.getByText('1 of 2 stalls open')).toBeInTheDocument();
   });
 
+  it("adds a minute per order in each stall's queue to its wait, and flags a long one", async () => {
+    const quiet = makeStall({ name: 'Quiet Stall', avgPrepMinutes: 5 });
+    const busy = makeStall({ name: 'Busy Stall', avgPrepMinutes: 8 });
+    mockFetch({
+      [STALLS_URL]: () => jsonResponse({ stalls: [quiet, busy] }),
+      '/api/order/queues': () => jsonResponse({ queues: [{ stallId: busy.id, ordersInQueue: 7 }] }),
+    });
+
+    renderApp('/');
+
+    const busyCard = await screen.findByRole('article', { name: 'Busy Stall' });
+    // 8 minutes to cook, plus 7 orders waiting: 15, which counts as busy.
+    expect(await within(busyCard).findByText('About 15 minutes')).toBeInTheDocument();
+    expect(busyCard.querySelector('[data-busy]')).toHaveAttribute('data-busy', 'true');
+    const quietCard = screen.getByRole('article', { name: 'Quiet Stall' });
+    expect(within(quietCard).getByText('About 5 minutes')).toBeInTheDocument();
+    expect(quietCard.querySelector('[data-busy]')).toHaveAttribute('data-busy', 'false');
+  });
+
   it('links each stall to its menu', async () => {
     const stall = makeStall({ name: 'Katong Laksa' });
     mockFetch({ [STALLS_URL]: () => jsonResponse({ stalls: [stall] }) });

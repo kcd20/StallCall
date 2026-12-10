@@ -1,4 +1,5 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { estimatedWaitMinutes } from '@stallcall/shared/wait';
 import { updateStall, type StallChanges, type StallDetail } from './api.ts';
 import { formatClock } from './clock.ts';
 import { useStall } from './stall-context.ts';
@@ -12,7 +13,13 @@ const MAX_PREP = 120;
 // The Settings tab (screen T3 of the design): open or close the stall, pause
 // new orders when too busy, and the typical prep time customers are shown.
 export function SettingsTab() {
-  const { stall, now } = useStall();
+  const { stall, now, orders } = useStall();
+  // The orders waiting for the stall, as order-service counts them for
+  // customers (the board loads the same few hours of orders).
+  const inQueue =
+    orders.data?.filter((order) => order.status === 'RECEIVED' || order.status === 'PREPARING')
+      .length ?? 0;
+  const customersSee = estimatedWaitMinutes(stall.avgPrepMinutes, inQueue);
   const queryClient = useQueryClient();
   const update = useMutation({
     mutationFn: (changes: StallChanges) => updateStall(stall.id, changes),
@@ -116,10 +123,10 @@ export function SettingsTab() {
           </button>
         </div>
         <p className={styles.help}>
-          Per order, from Start to Ready. Customers see it as the wait before they order.
+          Per order, from Start to Ready. We add about 1 min for every order already in your queue.
         </p>
         <p className={styles.customers}>
-          Customers see now <span>~{stall.avgPrepMinutes} min</span>
+          Customers see now <span>~{customersSee} min</span>
         </p>
       </section>
     </div>

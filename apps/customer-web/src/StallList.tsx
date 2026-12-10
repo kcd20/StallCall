@@ -9,6 +9,8 @@ import { formatTime } from './deadline.ts';
 import { RecentOrders } from './RecentOrders.tsx';
 import { stallState } from './stall-state.ts';
 import { useNow } from './useNow.ts';
+import { useQueues } from './useQueues.ts';
+import { BUSY_WAIT_MINUTES } from '@stallcall/shared/wait';
 import styles from './StallList.module.css';
 
 // The home screen: the customer's own orders in progress, then the stalls.
@@ -68,6 +70,7 @@ function HawkerCentre({ name, stalls }: { name: string; stalls: Stall[] }) {
   const openCount = stalls.filter(taking).length;
   // Stalls taking orders first; within each group keep the API's order (by stall number).
   const sorted = [...stalls.filter(taking), ...stalls.filter((s) => !taking(s))];
+  const { waitMinutes } = useQueues();
 
   return (
     <section className={styles.centre} aria-labelledby={headingId}>
@@ -80,7 +83,7 @@ function HawkerCentre({ name, stalls }: { name: string; stalls: Stall[] }) {
       <ul className={styles.list}>
         {sorted.map((stall) => (
           <li key={stall.id}>
-            <StallCard stall={stall} now={now} />
+            <StallCard stall={stall} now={now} waitMinutes={waitMinutes(stall)} />
           </li>
         ))}
       </ul>
@@ -90,7 +93,15 @@ function HawkerCentre({ name, stalls }: { name: string; stalls: Stall[] }) {
 
 // The whole card is one link to the stall's menu. Closed stalls link too:
 // their menu can still be browsed.
-function StallCard({ stall, now }: { stall: Stall; now: number }) {
+function StallCard({
+  stall,
+  now,
+  waitMinutes,
+}: {
+  stall: Stall;
+  now: number;
+  waitMinutes: number;
+}) {
   const { takingOrders, pausedUntil } = stallState(stall, now);
   return (
     <Link to={`/stalls/${stall.id}`} className={styles.cardLink}>
@@ -102,7 +113,7 @@ function StallCard({ stall, now }: { stall: Stall; now: number }) {
         <div className={styles.top}>
           <h3 className={styles.name}>{stall.name}</h3>
           {takingOrders ? (
-            <WaitBadge minutes={stall.avgPrepMinutes} />
+            <WaitBadge minutes={waitMinutes} busy={waitMinutes >= BUSY_WAIT_MINUTES} />
           ) : (
             <span className={styles.closed}>
               {pausedUntil ? `Paused till ${formatTime(pausedUntil)}` : 'Closed'}

@@ -11,6 +11,8 @@ import { formatTime } from './deadline.ts';
 import { formatPrice } from './money.ts';
 import { stallState } from './stall-state.ts';
 import { useNow } from './useNow.ts';
+import { useQueues } from './useQueues.ts';
+import { BUSY_WAIT_MINUTES } from '@stallcall/shared/wait';
 import styles from './StallMenu.module.css';
 
 // One stall's menu, at /stalls/:stallId (screen C3 of the design).
@@ -48,6 +50,9 @@ function Menu({ stall }: { stall: StallDetail }) {
   // Ticks, so a stall's pause ends on screen when it ends.
   const now = useNow(15_000);
   const { takingOrders, pausedUntil } = stallState(stall, now);
+  const { ordersInQueue, waitMinutes } = useQueues();
+  const wait = waitMinutes(stall);
+  const ahead = ordersInQueue(stall.id);
   // The stall's own photo; failing that, its first dish picture stands in.
   const cover = stall.imageUrl ?? stall.dishes.find((dish) => dish.imageUrl)?.imageUrl ?? null;
 
@@ -65,7 +70,14 @@ function Menu({ stall }: { stall: StallDetail }) {
         </p>
         <div className={styles.status}>
           {takingOrders ? (
-            <WaitBadge minutes={stall.avgPrepMinutes} />
+            <>
+              <WaitBadge minutes={wait} busy={wait >= BUSY_WAIT_MINUTES} />
+              {ahead > 0 && (
+                <span className={styles.ahead}>
+                  {ahead} {ahead === 1 ? 'order' : 'orders'} ahead
+                </span>
+              )}
+            </>
           ) : (
             <span className={styles.closed}>
               {pausedUntil ? `Paused till ${formatTime(pausedUntil)}` : 'Closed now'}

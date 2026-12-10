@@ -10,6 +10,7 @@ import { rememberCheckout } from './recent-checkouts.ts';
 import { formatPrice } from './money.ts';
 import { stallState } from './stall-state.ts';
 import { useNow } from './useNow.ts';
+import { useQueues } from './useQueues.ts';
 import styles from './OrderReview.module.css';
 
 // Matches customerName in order-service: 1 to 50 characters after trimming.
@@ -42,11 +43,9 @@ function ReviewForm({ cart }: { cart: Cart }) {
   const closedStalls = inOrder.filter((stall) => !stall.isOpen);
   const pausedStalls = inOrder.filter((stall) => stallState(stall, now).pausedUntil !== null);
   const blocked = closedStalls.length + pausedStalls.length > 0;
-  // The slowest stall decides when everything is ready.
-  const slowestMinutes = Math.max(
-    0,
-    ...groups.map((group) => findStall(group.stallId)?.avgPrepMinutes ?? 0),
-  );
+  // The slowest stall (queue included) decides when everything is ready.
+  const { waitMinutes } = useQueues();
+  const slowestMinutes = Math.max(0, ...inOrder.map((stall) => waitMinutes(stall)));
 
   const checkout = useMutation({
     mutationFn: (newCheckout: NewCheckout) => placeCheckout(newCheckout),

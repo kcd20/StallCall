@@ -51,6 +51,12 @@ export interface OrderStore {
   // RECEIVED, unless the checkout has expired. Any of its orders that were
   // cancelled before the payment arrived get a refund requested.
   markCheckoutPaid(checkoutId: string): Promise<MarkPaidResult>;
+  // How many orders each stall has waiting for it (received or being
+  // prepared), placed at or after `since`. Stalls with none are left out.
+  queueSizes(since: Date): Promise<{ stallId: string; ordersInQueue: number }[]>;
+  // How many of the stall's waiting orders were placed before this one (and
+  // at or after `since`). null when no order has this id.
+  ordersAhead(orderId: string, since: Date): Promise<number | null>;
   // payment-service refunded the order: its refund goes from PENDING to
   // REFUNDED. false when it wasn't PENDING (unknown order, or already done).
   markRefunded(orderId: string): Promise<boolean>;
@@ -140,6 +146,9 @@ const checkoutFields = {
 } as const;
 
 type Tx = Prisma.TransactionClient;
+
+// A stall's queue: orders it has, but hasn't finished yet.
+const QUEUE_STATUSES: OrderStatus[] = ['RECEIVED', 'PREPARING'];
 
 // Marks the order's refund PENDING and saves its RefundRequested to the
 // outbox, inside the caller's transaction: the refund is requested if and only
@@ -295,6 +304,31 @@ export function createPrismaOrderStore(db: Db): OrderStore {
           REFUND_REASONS.paidAfterCancel,
         );
         return { outcome: 'paid' as const, moved: rows.map(toApi), refunded };
+      });
+    },
+
+    async queueSizes(since) {
+      const groups = await db.order.groupBy({
+        by: ['stallId'],
+        where: { status: { in: QUEUE_STATUSES }, createdAt: { gte: since } },
+        _count: { _all: true },
+        orderBy: { stallId: 'asc' },
+      });
+      return groups.map((group) => ({ stallId: group.stallId, ordersInQueue: group._count._all }));
+    },
+
+    async ordersAhead(orderId, since) {
+      const order = await db.order.findUnique({
+        where: { id: orderId },
+        select: { stallId: true, createdAt: true },
+      });
+      if (!order) return null;
+      return db.order.count({
+        where: {
+          stallId: order.stallId,
+          status: { in: QUEUE_STATUSES },
+          createdAt: { gte: since, lt: order.createdAt },
+        },
       });
     },
 

@@ -130,6 +130,19 @@ describe('StallMenu', () => {
     expect(screen.queryByRole('button', { name: /^Add/ })).not.toBeInTheDocument();
   });
 
+  it('shows the wait with the queue, and how many orders are ahead', async () => {
+    mockFetch({
+      [STALL_URL]: () => jsonResponse(makeStall({ avgPrepMinutes: 5 })),
+      '/api/order/queues': () =>
+        jsonResponse({ queues: [{ stallId: STALL_ID, ordersInQueue: 4 }] }),
+    });
+
+    renderApp(`/stalls/${STALL_ID}`);
+
+    expect(await screen.findByText('4 orders ahead')).toBeInTheDocument();
+    expect(screen.getByText('About 9 minutes')).toBeInTheDocument();
+  });
+
   it('says so when the stall does not exist', async () => {
     mockFetch({ [STALL_URL]: () => jsonResponse({ message: 'Stall not found' }, 404) });
 

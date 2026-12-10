@@ -515,6 +515,9 @@ Smaller choices worth a look:
 - **A board is a view, not a clean-up:** a stall's board lists only orders placed in the last 3
   hours (`BOARD_WINDOW_HOURS`). Older unfinished orders, long since collected or abandoned, drop
   off it; nothing is deleted, and customers' links keep working.
+- **One wait formula, everywhere:** a stall's wait is its prep time plus a minute per order in its
+  queue (`@stallcall/shared/wait`, no dependencies, so the browser apps can import it). The
+  customer's menu and tracker and the stall's Settings tab can't disagree.
 - **Dependency injection without a framework:** each service's `buildApp(deps)` takes its store,
   clients and publisher, which makes the routes trivially testable.
 - **Contract checks at both ends:** events are validated against the shared Zod schemas when

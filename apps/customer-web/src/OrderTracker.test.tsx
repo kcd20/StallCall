@@ -26,6 +26,35 @@ afterEach(() => {
 });
 
 describe('OrderTracker', () => {
+  it('says how many orders are ahead while it waits, and adds them to the wait', async () => {
+    mockFetch({
+      [ORDER_URL]: () => jsonResponse(makeOrder({ status: 'RECEIVED' })),
+      [STALL_URL]: () => jsonResponse(makeStall({ avgPrepMinutes: 5 })),
+      [`${ORDER_URL}/queue`]: () => jsonResponse({ ordersAhead: 3 }),
+    });
+
+    renderApp(`/orders/${ORDER_ID}`);
+
+    await screen.findByText('A001');
+    expect(
+      await within(statusCard()).findByText('3 orders ahead of you at Ah Kow Chicken Rice.'),
+    ).toBeInTheDocument();
+    expect(within(statusCard()).getByText('8 min')).toBeInTheDocument();
+  });
+
+  it("stops counting the queue once it's being cooked", async () => {
+    const fetch = mockFetch({
+      [ORDER_URL]: () => jsonResponse(makeOrder({ status: 'PREPARING' })),
+      [STALL_URL]: () => jsonResponse(makeStall({ avgPrepMinutes: 5 })),
+    });
+
+    renderApp(`/orders/${ORDER_ID}`);
+
+    await screen.findByText('A001');
+    expect(await within(statusCard()).findByText('5 min')).toBeInTheDocument();
+    expect(fetch.mock.calls.map(([url]) => String(url))).not.toContain(`${ORDER_URL}/queue`);
+  });
+
   it('shows the order number, status, items and total', async () => {
     mockFetch({
       [ORDER_URL]: () => jsonResponse(makeOrder({ status: 'RECEIVED' })),
