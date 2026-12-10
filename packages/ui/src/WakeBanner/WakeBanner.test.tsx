@@ -69,6 +69,31 @@ describe('WakeBanner', () => {
     expect(screen.queryByRole('status')).not.toBeInTheDocument();
   });
 
+  it('tells the app once sleeping services are up, so it can load what it missed', async () => {
+    const { wakeUp } = sleepingServices();
+    const onAwake = vi.fn();
+    render(<WakeBanner urls={URLS} onAwake={onAwake} />);
+    await act(() => vi.advanceTimersByTimeAsync(2000));
+
+    await wakeUp('/api/menu/wake');
+    expect(onAwake).not.toHaveBeenCalled();
+    await wakeUp('/api/order/wake');
+    expect(onAwake).toHaveBeenCalledOnce();
+  });
+
+  it('does not bother the app when nothing was asleep', async () => {
+    vi.stubGlobal(
+      'fetch',
+      vi.fn(async () => new Response('{}', { status: 200 })),
+    );
+    const onAwake = vi.fn();
+
+    render(<WakeBanner urls={URLS} onAwake={onAwake} />);
+    await act(() => vi.advanceTimersByTimeAsync(5000));
+
+    expect(onAwake).not.toHaveBeenCalled();
+  });
+
   it('keeps trying a service that cannot be reached yet', async () => {
     const fetch = vi
       .fn()

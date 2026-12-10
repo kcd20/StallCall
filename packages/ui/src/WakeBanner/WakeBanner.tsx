@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import styles from './WakeBanner.module.css';
 
 export interface WakeBannerProps {
@@ -14,6 +14,11 @@ export interface WakeBannerProps {
   giveUpAfterMs?: number;
   /** Pause between tries while a service can't be reached at all. */
   retryEveryMs?: number;
+  /**
+   * Called once every service is up after a wait (not when they answered
+   * straight away), so the app can load what it couldn't while they slept.
+   */
+  onAwake?: () => void;
 }
 
 type State = 'checking' | 'waking' | 'awake' | 'failed';
@@ -27,8 +32,14 @@ export function WakeBanner({
   showAfterMs = 1500,
   giveUpAfterMs = 90_000,
   retryEveryMs = 3000,
+  onAwake,
 }: WakeBannerProps) {
   const [state, setState] = useState<State>('checking');
+  // Kept in a ref, so a new callback each render doesn't restart the checks.
+  const onAwakeRef = useRef(onAwake);
+  useEffect(() => {
+    onAwakeRef.current = onAwake;
+  }, [onAwake]);
   const [attempt, setAttempt] = useState(0);
   const urls = wakeUrls.join('\n');
 
@@ -52,11 +63,18 @@ export function WakeBanner({
       return false;
     }
 
-    const slow = setTimeout(() => setState((s) => (s === 'checking' ? 'waking' : s)), showAfterMs);
+    // Whether anything was slow enough to be asleep.
+    let waited = false;
+    const slow = setTimeout(() => {
+      waited = true;
+      setState((s) => (s === 'checking' ? 'waking' : s));
+    }, showAfterMs);
     void Promise.all(urls.split('\n').filter(Boolean).map(wake)).then((answers) => {
       if (signal.aborted) return;
       clearTimeout(slow);
-      setState(answers.every(Boolean) ? 'awake' : 'failed');
+      const awake = answers.every(Boolean);
+      setState(awake ? 'awake' : 'failed');
+      if (awake && waited) onAwakeRef.current?.();
     });
     return () => {
       controller.abort();
