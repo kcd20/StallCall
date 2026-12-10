@@ -1,0 +1,191 @@
+/* The Settings tab, following screen T3 of the design. Every control is at
+   least 56px tall: the tablet is tapped with busy hands. */
+
+.settings {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 20px;
+  align-items: start;
+}
+
+.error {
+  grid-column: 1 / -1;
+  margin: 0;
+  padding: 14px 18px;
+  border-radius: 16px;
+  background: var(--color-danger-soft);
+  color: var(--color-danger-ink);
+  font-weight: 700;
+  font-size: 17px;
+}
+
+.card {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 22px 24px 24px;
+  border: var(--border-bold);
+  border-radius: 26px;
+  background: var(--color-card);
+  box-shadow: var(--shadow-hard);
+}
+
+.kicker {
+  margin: 0;
+  font-weight: 800;
+  font-size: 14px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--color-ink-muted);
+}
+
+h3.kicker {
+  margin-top: 14px;
+}
+
+.state {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  font: 800 48px/1 var(--font-display);
+  letter-spacing: -0.03em;
+}
+
+.dot {
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: var(--color-ready);
+}
+
+.state[data-open='false'] .dot {
+  background: var(--color-ink-muted);
+}
+
+.help {
+  margin: 0;
+  font-size: 16px;
+  line-height: 1.4;
+  color: var(--color-ink-muted);
+}
+
+button {
+  cursor: pointer;
+}
+
+button:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+button:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.primary {
+  min-height: 64px;
+  border: none;
+  border-radius: 18px;
+  background: var(--color-ink);
+  color: var(--color-bg);
+  font: 800 20px var(--font-body);
+}
+
+.primary[data-action='open'] {
+  background: var(--color-ready);
+  color: #fff;
+}
+
+.options {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.option {
+  min-height: 56px;
+  border: 3px solid var(--color-line);
+  border-radius: 16px;
+  background: var(--color-card);
+  color: var(--color-ink);
+  font: 800 18px var(--font-body);
+}
+
+/* Paused: amber, like Preparing, so it reads as "busy" at a glance. */
+.paused {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px 16px;
+  border: 3px solid var(--color-preparing);
+  border-radius: 16px;
+  background: var(--color-preparing-soft);
+}
+
+.paused p {
+  margin: 0;
+  font-size: 17px;
+  color: var(--color-preparing-ink);
+}
+
+.paused .option {
+  border-color: var(--color-preparing);
+}
+
+.stepper {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px;
+}
+
+.stepper button {
+  width: 80px;
+  height: 80px;
+  border: none;
+  border-radius: 20px;
+  background: var(--color-sunk);
+  color: var(--color-ink);
+  font: 600 36px/1 var(--font-body);
+}
+
+.stepper p {
+  margin: 0;
+  font-weight: 700;
+  font-size: 18px;
+  color: var(--color-ink-muted);
+}
+
+.minutes {
+  font: 800 80px/1 var(--font-display);
+  letter-spacing: -0.04em;
+  color: var(--color-ink);
+}
+
+.customers {
+  margin: 4px 0 0;
+  padding: 14px 16px;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  border-radius: 16px;
+  background: var(--color-sunk);
+  font-weight: 700;
+  font-size: 16px;
+}
+
+.customers span {
+  padding: 4px 12px;
+  border-radius: var(--radius-pill);
+  background: var(--color-card);
+  font-weight: 800;
+}
+
+/* Phone, or a tablet held upright: one card per row. */
+@media (max-width: 1000px) {
+  .settings {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

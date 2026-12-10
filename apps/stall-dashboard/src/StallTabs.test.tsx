@@ -1,0 +1,194 @@
+import { screen, within } from '@testing-library/react';
+import userEvent from '@testing-library/user-event';
+import { describe, expect, it } from 'vitest';
+import type { StallDetail } from './api.ts';
+import { formatClock } from './clock.ts';
+import { makeDish, makeOrder, makeStall, STALL_ID } from './fixtures.ts';
+import { jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
+
+const STALL_URL = `/api/menu/stalls/${STALL_ID}`;
+const ORDERS_URL = `/api/order/stalls/${STALL_ID}/orders`;
+
+const RICE = makeDish({ id: 'dish-rice', name: 'Steamed Chicken Rice', priceCents: 550 });
+const KAILAN = makeDish({ id: 'dish-kailan', name: 'Oyster Sauce Kailan', priceCents: 500 });
+
+// The stall and its (empty) board, plus whatever else a test needs.
+function serve(stall: StallDetail, more: Parameters<typeof mockFetch>[0] = {}) {
+  return mockFetch({
+    [STALL_URL]: () => jsonResponse(stall),
+    [ORDERS_URL]: () => jsonResponse({ orders: [] }),
+    ...more,
+  });
+}
+
+// menu-service's answer to PATCH /stalls/:id: the stall with the changes made.
+function answerStallChanges(stall: StallDetail) {
+  return (_url: string, init?: RequestInit) => {
+    const { pauseMinutes, ...changes } = JSON.parse(String(init?.body)) as Record<string, unknown>;
+    const pausedUntil =
+      typeof pauseMinutes === 'number' && pauseMinutes > 0
+        ? new Date(Date.now() + pauseMinutes * 60_000).toISOString()
+        : pauseMinutes === 0
+          ? null
+          : stall.pausedUntil;
+    const { dishes: _dishes, ...summary } = stall;
+    return jsonResponse({ ...summary, ...changes, pausedUntil });
+  };
+}
+
+const bodyOf = (fetch: ReturnType<typeof mockFetch>, method: string) =>
+  fetch.mock.calls
+    .filter(([, init]) => init?.method === method)
+    .map(([, init]) => JSON.parse(String(init?.body)));
+
+describe('the stall tabs', () => {
+  it('moves between Orders, Menu and Settings, counting new orders on the way', async () => {
+    mockFetch({
+      [STALL_URL]: () => jsonResponse(makeStall({ dishes: [RICE] })),
+      [ORDERS_URL]: () =>
+        jsonResponse({
+          orders: [makeOrder({ status: 'RECEIVED' }), makeOrder({ status: 'READY' })],
+        }),
+    });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}`);
+
+    const tabs = await screen.findByRole('navigation', { name: 'Stall' });
+    // One order waiting to be started.
+    expect(await within(tabs).findByRole('link', { name: 'Orders, 1 new' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+
+    await user.click(within(tabs).getByRole('link', { name: 'Menu' }));
+    expect(await screen.findByRole('heading', { name: 'Menu' })).toBeInTheDocument();
+    expect(within(tabs).getByRole('link', { name: 'Menu' })).toHaveAttribute(
+      'aria-current',
+      'page',
+    );
+
+    await user.click(within(tabs).getByRole('link', { name: 'Settings' }));
+    expect(await screen.findByRole('heading', { name: 'Stall status' })).toBeInTheDocument();
+  });
+});
+
+describe('Menu tab', () => {
+  it('lists the dishes with their prices, and how many are sold out', async () => {
+    serve(makeStall({ dishes: [RICE, { ...KAILAN, isAvailable: false }] }));
+
+    renderApp(`/stalls/${STALL_ID}/menu`);
+
+    expect(await screen.findByText('2 dishes · 1 sold out')).toBeInTheDocument();
+    const kailan = screen.getByRole('article', { name: 'Oyster Sauce Kailan' });
+    expect(kailan).toHaveTextContent('S$5.00');
+    expect(within(kailan).getByRole('switch')).not.toBeChecked();
+    expect(
+      within(screen.getByRole('article', { name: 'Steamed Chicken Rice' })).getByRole('switch'),
+    ).toBeChecked();
+  });
+
+  it('marks a dish sold out, without the admin key', async () => {
+    const fetch = serve(makeStall({ dishes: [RICE] }), {
+      'PATCH /api/menu/dishes/dish-rice/availability': () =>
+        jsonResponse({ ...RICE, isAvailable: false }),
+    });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/menu`);
+
+    await user.click(await screen.findByRole('switch', { name: 'Steamed Chicken Rice available' }));
+
+    expect(bodyOf(fetch, 'PATCH')).toEqual([{ isAvailable: false }]);
+    expect(await screen.findByText('1 dish · 1 sold out')).toBeInTheDocument();
+    expect(screen.getByRole('switch')).not.toBeChecked();
+    // No Authorization header: the tablet has no key, and doesn't need one.
+    const [, init] = fetch.mock.calls.find(([, i]) => i?.method === 'PATCH')!;
+    expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+  });
+
+  it('says so, and changes nothing, when the change fails', async () => {
+    serve(makeStall({ dishes: [RICE] }), {
+      'PATCH /api/menu/dishes/dish-rice/availability': () => jsonResponse({}, 500),
+    });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/menu`);
+
+    await user.click(await screen.findByRole('switch', { name: 'Steamed Chicken Rice available' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save. Try again.');
+    expect(screen.getByRole('switch')).toBeChecked();
+  });
+});
+
+describe('Settings tab', () => {
+  it('closes the stall, then opens it again', async () => {
+    const stall = makeStall();
+    const fetch = serve(stall, { [`PATCH ${STALL_URL}`]: answerStallChanges(stall) });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/settings`);
+
+    await user.click(await screen.findByRole('button', { name: 'Close stall' }));
+    expect(await screen.findByText('Closed')).toBeInTheDocument();
+    expect(screen.getByText(/can’t order/)).toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Open stall' }));
+    expect(await screen.findByText('Open')).toBeInTheDocument();
+    expect(bodyOf(fetch, 'PATCH')).toEqual([{ isOpen: false }, { isOpen: true }]);
+  });
+
+  it('pauses new orders for 15 minutes, and takes them again', async () => {
+    const stall = makeStall();
+    const fetch = serve(stall, { [`PATCH ${STALL_URL}`]: answerStallChanges(stall) });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/settings`);
+
+    await user.click(await screen.findByRole('button', { name: '15 min' }));
+
+    const paused = await screen.findByText(/^Paused till/);
+    const until = bodyOf(fetch, 'PATCH')[0];
+    expect(until).toEqual({ pauseMinutes: 15 });
+    expect(paused).toHaveTextContent(`Paused till ${formatClock(Date.now() + 15 * 60_000)}.`);
+    expect(screen.queryByRole('button', { name: '30 min' })).not.toBeInTheDocument();
+
+    await user.click(screen.getByRole('button', { name: 'Take orders again' }));
+    expect(await screen.findByRole('button', { name: '30 min' })).toBeInTheDocument();
+    expect(bodyOf(fetch, 'PATCH')[1]).toEqual({ pauseMinutes: 0 });
+  });
+
+  it('offers no pause while the stall is closed', async () => {
+    serve(makeStall({ isOpen: false }));
+
+    renderApp(`/stalls/${STALL_ID}/settings`);
+
+    expect(await screen.findByRole('button', { name: '15 min' })).toBeDisabled();
+  });
+
+  it('changes the prep time a minute at a time', async () => {
+    const stall = makeStall({ avgPrepMinutes: 5 });
+    const fetch = serve(stall, {
+      [`PATCH ${STALL_URL}`]: [
+        answerStallChanges(stall),
+        answerStallChanges({ ...stall, avgPrepMinutes: 6 }),
+      ],
+    });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/settings`);
+
+    await user.click(await screen.findByRole('button', { name: 'One minute more' }));
+    expect(await screen.findByText('~6 min')).toBeInTheDocument();
+    await user.click(screen.getByRole('button', { name: 'One minute less' }));
+    expect(await screen.findByText('~5 min')).toBeInTheDocument();
+
+    expect(bodyOf(fetch, 'PATCH')).toEqual([{ avgPrepMinutes: 6 }, { avgPrepMinutes: 5 }]);
+  });
+
+  it('says so when a change fails', async () => {
+    serve(makeStall(), { [`PATCH ${STALL_URL}`]: () => jsonResponse({}, 500) });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/settings`);
+
+    await user.click(await screen.findByRole('button', { name: 'Close stall' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save that');
+    expect(screen.getByText('Open')).toBeInTheDocument();
+  });
+});

@@ -1,6 +1,9 @@
 import { Navigate, Route, Routes } from 'react-router';
 import { Board } from './Board.tsx';
+import { MenuTab } from './MenuTab.tsx';
 import { getSavedStallId } from './saved-stall.ts';
+import { SettingsTab } from './SettingsTab.tsx';
+import { StallLayout } from './StallLayout.tsx';
 import { StallPicker } from './StallPicker.tsx';
 
 export default function App() {
@@ -9,7 +12,12 @@ export default function App() {
       <Routes>
         <Route path="/" element={<Home />} />
         <Route path="/choose" element={<StallPicker />} />
-        <Route path="/stalls/:stallId" element={<Board />} />
+        {/* One stall's screen: the header and tabs, around the open tab. */}
+        <Route path="/stalls/:stallId" element={<StallLayout />}>
+          <Route index element={<Board />} />
+          <Route path="menu" element={<MenuTab />} />
+          <Route path="settings" element={<SettingsTab />} />
+        </Route>
       </Routes>
     </main>
   );

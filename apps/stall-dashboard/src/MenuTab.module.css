@@ -1,0 +1,156 @@
+/* The Menu tab, following screen T2 of the design. */
+
+.header {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 14px;
+  margin-bottom: 18px;
+}
+
+.header h2 {
+  margin: 0;
+  font: 800 28px var(--font-display);
+  letter-spacing: -0.02em;
+}
+
+.header p {
+  margin: 0;
+  font-weight: 600;
+  font-size: 16px;
+  color: var(--color-ink-muted);
+}
+
+.header .note {
+  flex: 1 1 100%;
+  font-size: 15px;
+}
+
+.empty {
+  padding: 48px 0;
+  text-align: center;
+  font-size: 17px;
+  color: var(--color-ink-muted);
+}
+
+.dishes {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}
+
+.dish {
+  display: flex;
+  align-items: center;
+  gap: 16px;
+  padding: 14px 14px 14px 16px;
+  border: var(--border-bold);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-hard);
+}
+
+.photo {
+  width: 64px;
+  height: 64px;
+  flex: none;
+  object-fit: cover;
+  border: var(--border-bold);
+  border-radius: 16px;
+  background: var(--color-sunk);
+  box-sizing: border-box;
+}
+
+/* Sold out: faded, so it stands out from a distance. */
+.dish[data-available='false'] .photo,
+.dish[data-available='false'] .text {
+  opacity: 0.45;
+}
+
+.text {
+  flex: 1;
+  min-width: 0;
+}
+
+.text h3 {
+  margin: 0;
+  font: 700 18px/1.2 var(--font-body);
+}
+
+.price {
+  margin: 4px 0 0;
+  font: 800 22px var(--font-display);
+}
+
+.error {
+  margin: 4px 0 0;
+  font-weight: 700;
+  font-size: 15px;
+  color: var(--color-danger-ink);
+}
+
+/* Available (green) or Sold out (red): a big switch, easy to hit. */
+.toggle {
+  min-width: 112px;
+  min-height: 64px;
+  padding: 8px 14px;
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 6px;
+  border: none;
+  border-radius: 16px;
+  background: var(--color-ready-soft);
+  color: var(--color-ready-ink);
+  font: 800 15px var(--font-body);
+  cursor: pointer;
+}
+
+.toggle[aria-checked='false'] {
+  background: var(--color-danger);
+  color: #fff;
+}
+
+.toggle:disabled {
+  opacity: 0.6;
+  cursor: progress;
+}
+
+.toggle:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.track {
+  width: 44px;
+  height: 24px;
+  padding: 3px;
+  box-sizing: border-box;
+  display: flex;
+  justify-content: flex-end;
+  border-radius: 12px;
+  background: var(--color-ready);
+}
+
+.toggle[aria-checked='false'] .track {
+  justify-content: flex-start;
+  background: rgb(255 255 255 / 0.35);
+}
+
+.knob {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  background: #fff;
+}
+
+/* Phone, or a tablet held upright: one dish per row. */
+@media (max-width: 1000px) {
+  .dishes {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}

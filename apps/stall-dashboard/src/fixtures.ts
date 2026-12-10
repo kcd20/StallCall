@@ -1,10 +1,22 @@
 // Sample data for tests, shaped like real API responses.
-import type { Order, Stall } from './api.ts';
+import type { Dish, Order, StallDetail } from './api.ts';
 
 export const STALL_ID = '6f1c2a4e-0000-4000-8000-000000000001';
 export const LAKSA_STALL_ID = '6f1c2a4e-0000-4000-8000-000000000002';
 
-export function makeStall(overrides: Partial<Stall> = {}): Stall {
+export function makeDish(overrides: Partial<Dish> = {}): Dish {
+  return {
+    id: crypto.randomUUID(),
+    name: 'Steamed Chicken Rice',
+    description: '',
+    priceCents: 450,
+    isAvailable: true,
+    imageUrl: null,
+    ...overrides,
+  };
+}
+
+export function makeStall(overrides: Partial<StallDetail> = {}): StallDetail {
   return {
     id: STALL_ID,
     name: 'Ah Kow Chicken Rice',
@@ -15,6 +27,7 @@ export function makeStall(overrides: Partial<Stall> = {}): Stall {
     avgPrepMinutes: 5,
     imageUrl: null,
     pausedUntil: null,
+    dishes: [],
     ...overrides,
   };
 }

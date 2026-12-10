@@ -2,6 +2,7 @@ import { useMutation, useQueryClient } from '@tanstack/react-query';
 import type { OrderStatus } from '@stallcall/shared';
 import { useState } from 'react';
 import { canCancel, nextStep } from './actions.ts';
+import { formatPrice } from './money.ts';
 import { ApiError, updateOrderStatus, type Order } from './api.ts';
 import styles from './CardActions.module.css';
 
@@ -113,9 +114,4 @@ function errorMessage(error: Error): string {
     return 'This order no longer exists.';
   }
   return 'Couldn’t save. Check the connection and try again.';
-}
-
-// "S$14.00" from 1400 (SGD, integer cents).
-function formatPrice(cents: number): string {
-  return `S$${(cents / 100).toFixed(2)}`;
 }

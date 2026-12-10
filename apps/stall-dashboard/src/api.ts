@@ -1,4 +1,10 @@
-import type { Order, OrderStatus, StallSummary as Stall } from '@stallcall/shared';
+import type {
+  Dish,
+  Order,
+  OrderStatus,
+  StallDetail,
+  StallSummary as Stall,
+} from '@stallcall/shared';
 
 // Calls to the backend services. In development these go through the Vite
 // proxy (see vite.config.ts); a deployed build can point at the real services
@@ -20,7 +26,7 @@ export function stallStreamUrl(stallId: string): string {
 // the services validate with (@stallcall/shared), so a change on either side
 // that the other doesn't match fails to compile. Type-only: nothing is added
 // to the bundle.
-export type { Order, OrderItem, StallSummary as Stall } from '@stallcall/shared';
+export type { Dish, Order, OrderItem, StallDetail, StallSummary as Stall } from '@stallcall/shared';
 
 // A request that reached the server but got an error status back, so
 // screens can tell "not found" (404) apart from "something broke".
@@ -47,8 +53,46 @@ export async function fetchStalls(): Promise<Stall[]> {
   return body.stalls;
 }
 
-export function fetchStall(id: string): Promise<Stall> {
-  return requestJson<Stall>(`${MENU_API}/stalls/${encodeURIComponent(id)}`);
+// The stall with its dishes (for the Menu tab).
+export async function fetchStall(id: string): Promise<StallDetail> {
+  const stall = await requestJson<StallDetail>(`${MENU_API}/stalls/${encodeURIComponent(id)}`);
+  return {
+    ...stall,
+    dishes: stall.dishes.map((dish) => ({ ...dish, imageUrl: resolveImageUrl(dish.imageUrl) })),
+  };
+}
+
+// menu-service gives either a full URL or a path on itself
+// ("/images/dishes/laksa.jpg"); paths are fetched through MENU_API.
+function resolveImageUrl(imageUrl: string | null): string | null {
+  return imageUrl?.startsWith('/') ? `${MENU_API}${imageUrl}` : imageUrl;
+}
+
+// What a stall changes from its tablet (no admin key needed). pauseMinutes:
+// stop new orders for that long; 0 takes them again.
+export interface StallChanges {
+  isOpen?: boolean;
+  avgPrepMinutes?: number;
+  pauseMinutes?: number;
+}
+
+export function updateStall(stallId: string, changes: StallChanges): Promise<Stall> {
+  return patchJson<Stall>(`${MENU_API}/stalls/${encodeURIComponent(stallId)}`, changes);
+}
+
+// Sold out (false), or back on (true).
+export function setDishAvailable(dishId: string, isAvailable: boolean): Promise<Dish> {
+  return patchJson<Dish>(`${MENU_API}/dishes/${encodeURIComponent(dishId)}/availability`, {
+    isAvailable,
+  });
+}
+
+function patchJson<T>(url: string, body: unknown): Promise<T> {
+  return requestJson<T>(url, {
+    method: 'PATCH',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify(body),
+  });
 }
 
 // Every order for the stall, newest first.

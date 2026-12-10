@@ -98,7 +98,7 @@ flowchart TB
 | Component              | Responsibility                                                  | Owns                                     |
 | ---------------------- | --------------------------------------------------------------- | ---------------------------------------- |
 | `apps/customer-web`    | Browse stalls, multi-stall cart, pay, track orders live         | cart and recent orders in `localStorage` |
-| `apps/stall-dashboard` | A stall's live board: New → Preparing → Ready → Collected       | the chosen stall in `localStorage`       |
+| `apps/stall-dashboard` | A stall's live board, plus sold out, open/closed, pause and prep time | the chosen stall in `localStorage`       |
 | `menu-service`         | Stalls, dishes, open or closed, dish photos                     | schema `menu`                            |
 | `order-service`        | Checkouts priced from the menu, orders, the status state machine | schema `orders`                          |
 | `payment-service`      | Payments and refunds behind a `PaymentProvider` interface       | schema `payments`                        |
