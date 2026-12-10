@@ -82,9 +82,12 @@
   cursor: pointer;
 }
 
-.stall:hover {
-  transform: translate(1px, 1px);
-  box-shadow: 3px 3px 0 var(--color-ink);
+/* Hover only with a mouse: on a touch screen it would stay stuck on after a tap. */
+@media (hover: hover) {
+  .stall:hover {
+    transform: translate(1px, 1px);
+    box-shadow: 3px 3px 0 var(--color-ink);
+  }
 }
 
 .stall:active {

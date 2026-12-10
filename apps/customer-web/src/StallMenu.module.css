@@ -23,6 +23,13 @@
   object-fit: cover;
 }
 
+/* A short phone (e.g. iPhone SE): a shorter cover, so the dishes start higher. */
+@media (max-height: 700px) {
+  .cover {
+    height: 130px;
+  }
+}
+
 .cover > a {
   position: absolute;
   top: 16px;

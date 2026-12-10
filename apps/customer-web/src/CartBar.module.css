@@ -1,12 +1,13 @@
 /* Keeps the end of the page clear of the floating bar. */
 .cartBarSlot {
-  height: 96px;
+  height: calc(96px + env(safe-area-inset-bottom, 0px));
 }
 
 .cartBar {
   position: fixed;
   left: 50%;
-  bottom: 24px;
+  /* Clear of the iPhone home indicator, where there is one. */
+  bottom: max(24px, calc(env(safe-area-inset-bottom, 0px) + 12px));
   transform: translateX(-50%);
   box-sizing: border-box;
   width: min(28rem, 100vw - 32px);

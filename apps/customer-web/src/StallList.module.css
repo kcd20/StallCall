@@ -34,6 +34,22 @@
   letter-spacing: -0.035em;
 }
 
+/* A short phone (e.g. iPhone SE): a smaller band, so the stalls start higher. */
+@media (max-height: 700px) {
+  .hero {
+    margin-bottom: 16px;
+    padding: 18px 20px 18px;
+  }
+
+  .hero h1 {
+    font-size: 32px;
+  }
+
+  .photo {
+    height: 110px;
+  }
+}
+
 .centre + .centre {
   margin-top: 28px;
 }
@@ -104,10 +120,13 @@
     box-shadow 120ms ease;
 }
 
-/* Pressed into the page, like a sticker. */
-.cardLink:hover .card {
-  transform: translate(1px, 1px);
-  box-shadow: 3px 3px 0 var(--color-ink);
+/* Pressed into the page, like a sticker. Hover only with a mouse: on a touch
+   screen it would stay stuck on after a tap. */
+@media (hover: hover) {
+  .cardLink:hover .card {
+    transform: translate(1px, 1px);
+    box-shadow: 3px 3px 0 var(--color-ink);
+  }
 }
 
 .cardLink:active .card {
