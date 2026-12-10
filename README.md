@@ -101,7 +101,7 @@ flowchart TB
 | `order-service`        | Checkouts priced from the menu, orders, the status state machine | schema `orders`                          |
 | `payment-service`      | Payments behind a `PaymentProvider` interface, outbox relay     | schema `payments`                        |
 | `notification-service` | Turns `OrderStatusChanged` into Server-Sent Events for browsers | nothing (stateless)                      |
-| `packages/shared`      | The contract: Zod schemas for every event and REST body          |                                          |
+| `packages/shared`      | The contract (Zod schemas for every event and REST body), the outbox relay |                                          |
 | `packages/ui`          | Shared React components and design tokens                       |                                          |
 
 - **Synchronous REST** where the caller needs an answer now: reading a menu, placing a checkout,
@@ -269,6 +269,12 @@ classDiagram
     <<interface>>
     +publish(event)
   }
+  class OutboxTable {
+    <<interface>>
+    +pending(limit)
+    +markSent(id)
+    +deleteSentBefore(cutoff)
+  }
 
   PaymentProvider <|.. MockPaymentProvider
   PaymentProvider <|.. StripePaymentProvider
@@ -277,9 +283,12 @@ classDiagram
   Routes --> OrderClient : checkout total
   Routes --> OutboxRelay : nudge after a payment finishes
   OutboxRelay --> EventPublisher : RabbitMQ, with confirms
-  OutboxRelay ..> PaymentStore : reads unsent events
-  OutboxCleanup ..> PaymentStore : deletes old sent events
+  OutboxRelay --> OutboxTable : reads unsent events
+  OutboxCleanup --> OutboxTable : deletes old sent events
 ```
+
+`OutboxRelay` and `OutboxCleanup` live in `@stallcall/shared/outbox` and know nothing about
+payments: a service hands them its own `OutboxTable` and the Zod schema its events must fit.
 
 Every dependency is passed in (`buildApp({ store, orders, provider, outbox })`), so tests use
 in-memory fakes for the routes and the real Prisma store against Postgres for the store.
@@ -550,10 +559,10 @@ apps/
 services/
   menu-service/          Fastify + Prisma, schema "menu"
   order-service/         Fastify + Prisma, schema "orders"; payment consumer, expiry job
-  payment-service/       Fastify + Prisma, schema "payments"; outbox relay and clean-up
+  payment-service/       Fastify + Prisma, schema "payments"; payments and their outbox
   notification-service/  Fastify; RabbitMQ consumer and Server-Sent Events
 packages/
-  shared/                the contract: Zod schemas for events and REST bodies
+  shared/                the contract (Zod schemas for events and REST bodies), the outbox relay
   ui/                    shared React components and design tokens
 scripts/                 end-to-end check, Render deploy, coverage summary
 render.yaml              the four services on Render

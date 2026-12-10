@@ -1,10 +1,14 @@
 import { z } from 'zod';
 import { buildApp } from './app.js';
 import { createDb } from './db.js';
-import { createRabbitPublisher } from './events.js';
+import {
+  createOutboxCleanup,
+  createOutboxRelay,
+  DEFAULT_RETENTION_DAYS,
+} from '@stallcall/shared/outbox';
+import { createRabbitPublisher, PaymentEventSchema } from './events.js';
 import { createOrderClient } from './order-client.js';
-import { createOutboxCleanup, DEFAULT_RETENTION_DAYS } from './outbox-cleanup.js';
-import { createOutboxRelay } from './outbox-relay.js';
+import { createOutboxTable } from './outbox.js';
 import { createPrismaPaymentStore } from './payment-store.js';
 import { getPaymentProvider } from './providers/index.js';
 
@@ -48,10 +52,16 @@ const app = buildApp(
   },
   { logger: true },
 );
-const relay = createOutboxRelay({ db, events, log: app.log.child({ component: 'outbox-relay' }) });
+const outboxTable = createOutboxTable(db);
+const relay = createOutboxRelay({
+  table: outboxTable,
+  schema: PaymentEventSchema,
+  events,
+  log: app.log.child({ component: 'outbox-relay' }),
+});
 // Deletes sent events once they're old, so the outbox doesn't grow forever.
 const cleanup = createOutboxCleanup({
-  db,
+  table: outboxTable,
   log: app.log.child({ component: 'outbox-cleanup' }),
   retentionDays: env.OUTBOX_RETENTION_DAYS,
 });

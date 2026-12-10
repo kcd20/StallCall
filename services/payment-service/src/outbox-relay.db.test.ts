@@ -1,10 +1,11 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Db } from './db.js';
-import type { EventPublisher, PaymentEvent } from './events.js';
-import { createOutboxRelay, sendPending, type OutboxRelay } from './outbox-relay.js';
+import { createOutboxRelay, sendPending, type OutboxRelay } from '@stallcall/shared/outbox';
+import { PaymentEventSchema, type EventPublisher, type PaymentEvent } from './events.js';
+import { createOutboxTable } from './outbox.js';
 import { createTestDb, emptyTables, hasTestDb } from './test-db.js';
 
-// Runs the relay against the real outbox table in Postgres. RabbitMQ is a fake
+// Runs the shared relay against payment-service's real outbox table in Postgres. RabbitMQ is a fake
 // here (it can be told to fail); events.rabbit.test.ts covers the real one.
 
 function event(): PaymentEvent {
@@ -56,6 +57,11 @@ describe.skipIf(!hasTestDb)('outbox relay (Postgres)', () => {
     }
   }
 
+  const outbox = () => ({ table: createOutboxTable(db), schema: PaymentEventSchema });
+  // One round of sending, as the relay does it.
+  const send = (rabbit: EventPublisher, batchSize?: number) =>
+    sendPending(createOutboxTable(db), PaymentEventSchema, rabbit, batchSize);
+
   const unsent = () => db.outboxEvent.count({ where: { publishedAt: null } });
 
   describe('sendPending', () => {
@@ -65,7 +71,7 @@ describe.skipIf(!hasTestDb)('outbox relay (Postgres)', () => {
       const second: PaymentEvent = { ...event(), type: 'PaymentFailed', reason: 'Card declined' };
       await queue(first, second);
 
-      expect(await sendPending(db, rabbit)).toEqual({ sent: 2 });
+      expect(await send(rabbit)).toEqual({ sent: 2 });
 
       expect(rabbit.sent).toEqual([first, second]);
       expect(await unsent()).toBe(0);
@@ -74,9 +80,9 @@ describe.skipIf(!hasTestDb)('outbox relay (Postgres)', () => {
     it('does not send an event twice', async () => {
       const rabbit = fakeRabbit();
       await queue(event());
-      await sendPending(db, rabbit);
+      await send(rabbit);
 
-      expect(await sendPending(db, rabbit)).toEqual({ sent: 0 });
+      expect(await send(rabbit)).toEqual({ sent: 0 });
       expect(rabbit.publish).toHaveBeenCalledOnce();
     });
 
@@ -87,7 +93,7 @@ describe.skipIf(!hasTestDb)('outbox relay (Postgres)', () => {
       await queue(first, second);
       rabbit.down = true;
 
-      const result = await sendPending(db, rabbit);
+      const result = await send(rabbit);
 
       expect(result).toEqual({ sent: 0, error: expect.any(Error) });
       // Only the first was tried; the second didn't overtake it.
@@ -100,7 +106,7 @@ describe.skipIf(!hasTestDb)('outbox relay (Postgres)', () => {
       expect(await unsent()).toBe(2);
 
       rabbit.down = false;
-      expect(await sendPending(db, rabbit)).toEqual({ sent: 2 });
+      expect(await send(rabbit)).toEqual({ sent: 2 });
       expect(rabbit.sent).toEqual([first, second]);
     });
 
@@ -117,7 +123,7 @@ describe.skipIf(!hasTestDb)('outbox relay (Postgres)', () => {
       });
       await queue(good);
 
-      expect(await sendPending(db, rabbit)).toEqual({ sent: 1 });
+      expect(await send(rabbit)).toEqual({ sent: 1 });
 
       expect(rabbit.sent).toEqual([good]);
       const [broken] = await db.outboxEvent.findMany({ where: { publishedAt: null } });
@@ -128,7 +134,7 @@ describe.skipIf(!hasTestDb)('outbox relay (Postgres)', () => {
       const rabbit = fakeRabbit();
       await queue(event(), event(), event());
 
-      expect(await sendPending(db, rabbit, 2)).toEqual({ sent: 2 });
+      expect(await send(rabbit, 2)).toEqual({ sent: 2 });
       expect(await unsent()).toBe(1);
     });
   });
@@ -152,7 +158,7 @@ describe.skipIf(!hasTestDb)('outbox relay (Postgres)', () => {
     it('sends what is waiting as soon as it starts', async () => {
       const rabbit = fakeRabbit();
       await queue(event());
-      relay = createOutboxRelay({ db, events: rabbit, log: quietLog, intervalMs: 60_000 });
+      relay = createOutboxRelay({ ...outbox(), events: rabbit, log: quietLog, intervalMs: 60_000 });
 
       relay.start();
 
@@ -161,7 +167,7 @@ describe.skipIf(!hasTestDb)('outbox relay (Postgres)', () => {
 
     it('sends a new event straight away when nudged, without waiting for the timer', async () => {
       const rabbit = fakeRabbit();
-      relay = createOutboxRelay({ db, events: rabbit, log: quietLog, intervalMs: 60_000 });
+      relay = createOutboxRelay({ ...outbox(), events: rabbit, log: quietLog, intervalMs: 60_000 });
       relay.start();
       // Let the first (empty) round finish; the next isn't due for a minute.
       await new Promise((resolve) => setTimeout(resolve, 200));
@@ -178,7 +184,7 @@ describe.skipIf(!hasTestDb)('outbox relay (Postgres)', () => {
       const warn = vi.fn();
       await queue(event());
       relay = createOutboxRelay({
-        db,
+        ...outbox(),
         events: rabbit,
         log: { ...quietLog, warn },
         intervalMs: 10,
@@ -197,7 +203,7 @@ describe.skipIf(!hasTestDb)('outbox relay (Postgres)', () => {
       const rabbit = fakeRabbit();
       await queue(event(), event(), event(), event(), event());
       relay = createOutboxRelay({
-        db,
+        ...outbox(),
         events: rabbit,
         log: quietLog,
         intervalMs: 60_000,
@@ -212,7 +218,7 @@ describe.skipIf(!hasTestDb)('outbox relay (Postgres)', () => {
 
     it('sends nothing after it is stopped', async () => {
       const rabbit = fakeRabbit();
-      relay = createOutboxRelay({ db, events: rabbit, log: quietLog, intervalMs: 10 });
+      relay = createOutboxRelay({ ...outbox(), events: rabbit, log: quietLog, intervalMs: 10 });
       relay.start();
       await relay.stop();
       await queue(event());
