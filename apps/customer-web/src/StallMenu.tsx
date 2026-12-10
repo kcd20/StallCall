@@ -7,7 +7,10 @@ import { ApiError, fetchStall, type Dish, type StallDetail } from './api.ts';
 import { canAddFrom, MAX_QUANTITY, quantityOf } from './cart/cart.ts';
 import { useCart } from './cart/useCart.ts';
 import { Message } from './Message.tsx';
+import { formatTime } from './deadline.ts';
 import { formatPrice } from './money.ts';
+import { stallState } from './stall-state.ts';
+import { useNow } from './useNow.ts';
 import styles from './StallMenu.module.css';
 
 // One stall's menu, at /stalls/:stallId (screen C3 of the design).
@@ -42,6 +45,9 @@ export function StallMenu() {
 }
 
 function Menu({ stall }: { stall: StallDetail }) {
+  // Ticks, so a stall's pause ends on screen when it ends.
+  const now = useNow(15_000);
+  const { takingOrders, pausedUntil } = stallState(stall, now);
   // The stall's own photo; failing that, its first dish picture stands in.
   const cover = stall.imageUrl ?? stall.dishes.find((dish) => dish.imageUrl)?.imageUrl ?? null;
 
@@ -58,16 +64,30 @@ function Menu({ stall }: { stall: StallDetail }) {
           {stall.stallNumber} · {stall.cuisine}
         </p>
         <div className={styles.status}>
-          {stall.isOpen ? (
+          {takingOrders ? (
             <WaitBadge minutes={stall.avgPrepMinutes} />
           ) : (
-            <span className={styles.closed}>Closed now</span>
+            <span className={styles.closed}>
+              {pausedUntil ? `Paused till ${formatTime(pausedUntil)}` : 'Closed now'}
+            </span>
           )}
         </div>
-        {!stall.isOpen && (
+        {!takingOrders && (
           <div className={styles.closedCard}>
-            <p className={styles.closedTitle}>Not taking orders</p>
-            <p>You can look at the menu, but can’t order right now.</p>
+            {pausedUntil ? (
+              <>
+                <p className={styles.closedTitle}>Too busy right now</p>
+                <p>
+                  The stall has paused new orders. You can order again from{' '}
+                  {formatTime(pausedUntil)}.
+                </p>
+              </>
+            ) : (
+              <>
+                <p className={styles.closedTitle}>Not taking orders</p>
+                <p>You can look at the menu, but can’t order right now.</p>
+              </>
+            )}
           </div>
         )}
       </header>
@@ -78,7 +98,7 @@ function Menu({ stall }: { stall: StallDetail }) {
         <ul className={styles.dishes} aria-label="Menu">
           {stall.dishes.map((dish) => (
             <li key={dish.id}>
-              <DishRow dish={dish} stall={stall} />
+              <DishRow dish={dish} stall={stall} takingOrders={takingOrders} />
             </li>
           ))}
         </ul>
@@ -89,7 +109,15 @@ function Menu({ stall }: { stall: StallDetail }) {
   );
 }
 
-function DishRow({ dish, stall }: { dish: Dish; stall: StallDetail }) {
+function DishRow({
+  dish,
+  stall,
+  takingOrders,
+}: {
+  dish: Dish;
+  stall: StallDetail;
+  takingOrders: boolean;
+}) {
   const { cart, dispatch } = useCart();
   const quantity = quantityOf(cart, dish.id);
   const add = () => dispatch({ type: 'add', stallId: stall.id, dish });
@@ -97,8 +125,8 @@ function DishRow({ dish, stall }: { dish: Dish; stall: StallDetail }) {
   let action;
   if (!dish.isAvailable) {
     action = <span className={styles.soldOut}>Sold out</span>;
-  } else if (!stall.isOpen) {
-    action = null; // nothing to press while the stall is closed
+  } else if (!takingOrders) {
+    action = null; // nothing to press while the stall is closed or paused
   } else if (quantity > 0) {
     // Once the dish is in the order, the + grows into a − 2 + stepper.
     action = (

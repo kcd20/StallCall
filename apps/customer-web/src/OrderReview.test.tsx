@@ -20,7 +20,10 @@ const CHECKOUT_URL = `/api/order/checkouts/${CHECKOUT_ID}`;
 const START_PAYMENT = 'POST /api/payment/payments';
 
 // The two stalls in makeCart(): chicken rice (S$14.00) and laksa (S$6.50).
-function stallSummaries({ laksaOpen = true } = {}): Stall[] {
+function stallSummaries({
+  laksaOpen = true,
+  laksaPausedUntil = null as string | null,
+} = {}): Stall[] {
   const { dishes: _rice, ...rice } = makeStall();
   const { dishes: _laksa, ...laksa } = makeStall({
     id: LAKSA_STALL_ID,
@@ -28,6 +31,7 @@ function stallSummaries({ laksaOpen = true } = {}): Stall[] {
     stallNumber: '#01-42',
     avgPrepMinutes: 8,
     isOpen: laksaOpen,
+    pausedUntil: laksaPausedUntil,
   });
   return [rice, laksa];
 }
@@ -231,6 +235,28 @@ describe('OrderReview', () => {
 
     expect(await screen.findByRole('alert')).toHaveTextContent(
       'Katong Laksa has closed. Remove its dishes to order the rest.',
+    );
+    expect(placeOrderButton()).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Remove Katong Laksa' }));
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(placeOrderButton()).toBeEnabled();
+  });
+
+  it('names a stall that paused new orders and blocks ordering until it is removed', async () => {
+    mockFetch({
+      [STALLS_URL]: () =>
+        jsonResponse({ stalls: stallSummaries({ laksaPausedUntil: '2099-01-01T04:45:00.000Z' }) }),
+    });
+    const user = userEvent.setup();
+    renderApp('/order', { cart: makeCart() });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Katong Laksa has paused new orders until 12:45 pm. Remove its dishes, or try again then.',
+    );
+    expect(screen.getByRole('region', { name: 'Katong Laksa' })).toHaveTextContent(
+      'Paused till 12:45 pm',
     );
     expect(placeOrderButton()).toBeDisabled();
 

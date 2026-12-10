@@ -53,6 +53,8 @@ export const MenuServiceStallSchema = StallDetailSchema.pick({
   name: true,
   isOpen: true,
 }).extend({
+  // Missing (a menu-service from before pausing existed): not paused.
+  pausedUntil: StallDetailSchema.shape.pausedUntil.default(null),
   dishes: z.array(DishSchema.pick({ id: true, name: true, priceCents: true, isAvailable: true })),
 });
 export type MenuServiceStall = z.infer<typeof MenuServiceStallSchema>;

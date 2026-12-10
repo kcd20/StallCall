@@ -26,6 +26,7 @@ import {
   StallListSchema,
   StallParamsSchema,
   StallSummarySchema,
+  UpdateDishAvailabilityBodySchema,
   UpdateDishBodySchema,
   UpdateStallBodySchema,
 } from './schemas.js';
@@ -42,7 +43,8 @@ export interface AppDeps {
   store: MenuStore;
   // Web addresses of the apps allowed to call from a browser (CORS_ORIGINS).
   corsOrigins?: string[];
-  // Required to change stalls and dishes (ADMIN_API_KEY). Unset: editing is off.
+  // Required to change prices and add dishes (ADMIN_API_KEY). Unset: those
+  // are off. A stall's day-to-day changes don't need it (see the routes).
   adminApiKey?: string;
 }
 
@@ -75,7 +77,7 @@ export function buildApp(
           adminKey: {
             type: 'http',
             scheme: 'bearer',
-            description: 'The admin key (ADMIN_API_KEY), needed to change stalls and dishes.',
+            description: 'The admin key (ADMIN_API_KEY), needed to change prices and add dishes.',
           },
         },
       },
@@ -93,9 +95,11 @@ export function buildApp(
   return app;
 }
 
-// Runs before each route that changes the menu. The apps only read it, so
-// changing stalls and dishes needs the admin key; without one configured,
-// editing is turned off rather than open to anyone.
+// Runs before each route that changes what customers pay or can buy: prices
+// and new dishes need the admin key; without one configured, those are turned
+// off rather than open to anyone. A stall's day-to-day changes (open or
+// closed, prep time, pausing, sold out) are open to its tablet, like moving
+// orders along: the dashboard has no sign-in (see the README).
 function requireAdminKey(adminApiKey: string | undefined) {
   // Compared as fixed-length hashes, in constant time, so neither the time a
   // check takes nor its length gives the key away.
@@ -107,7 +111,7 @@ function requireAdminKey(adminApiKey: string | undefined) {
       return reply.code(403).send({
         statusCode: 403,
         error: 'Forbidden',
-        message: 'Menu editing is turned off on this server',
+        message: 'Changing prices or dishes is turned off on this server',
       });
     }
     const [scheme, key] = (request.headers.authorization ?? '').split(' ');
@@ -115,7 +119,7 @@ function requireAdminKey(adminApiKey: string | undefined) {
       return reply.code(401).header('www-authenticate', 'Bearer').send({
         statusCode: 401,
         error: 'Unauthorized',
-        message: 'Changing the menu needs the admin key',
+        message: 'Changing prices or dishes needs the admin key',
       });
     }
   };
@@ -171,26 +175,18 @@ function routes(store: MenuStore, requireAdmin: AdminCheck): FastifyPluginAsyncZ
       },
     );
 
-    // Changing the menu: admin key only (see requireAdminKey).
+    // A stall's day-to-day changes, from its tablet: no admin key.
 
     app.patch(
       '/stalls/:id',
       {
         schema: {
           tags: ['stalls'],
-          summary: 'Open or close a stall, or change its average prep time',
-          security: [{ adminKey: [] }],
+          summary: 'Open or close a stall, change its prep time, or pause new orders',
           params: StallParamsSchema,
           body: UpdateStallBodySchema,
-          response: {
-            200: StallSummarySchema,
-            400: ErrorSchema,
-            401: ErrorSchema,
-            403: ErrorSchema,
-            404: ErrorSchema,
-          },
+          response: { 200: StallSummarySchema, 400: ErrorSchema, 404: ErrorSchema },
         },
-        onRequest: requireAdmin,
       },
       async (request, reply) => {
         const stall = await store.updateStall(request.params.id, request.body);
@@ -199,6 +195,25 @@ function routes(store: MenuStore, requireAdmin: AdminCheck): FastifyPluginAsyncZ
       },
     );
 
+    app.patch(
+      '/dishes/:id/availability',
+      {
+        schema: {
+          tags: ['dishes'],
+          summary: 'Mark a dish sold out, or available again',
+          params: DishParamsSchema,
+          body: UpdateDishAvailabilityBodySchema,
+          response: { 200: DishSchema, 400: ErrorSchema, 404: ErrorSchema },
+        },
+      },
+      async (request, reply) => {
+        const dish = await store.updateDish(request.params.id, request.body);
+        if (!dish) return reply.code(404).send(notFound('Dish not found'));
+        return dish;
+      },
+    );
+
+    // Changing what customers pay or can buy: admin key only (see requireAdminKey).
     app.post(
       '/stalls/:id/dishes',
       {
@@ -231,7 +246,7 @@ function routes(store: MenuStore, requireAdmin: AdminCheck): FastifyPluginAsyncZ
       {
         schema: {
           tags: ['dishes'],
-          summary: "Change a dish's price or availability",
+          summary: "Change a dish's price (and availability)",
           security: [{ adminKey: [] }],
           params: DishParamsSchema,
           body: UpdateDishBodySchema,

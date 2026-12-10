@@ -5,7 +5,10 @@ import { Button, WaitBadge } from '@stallcall/ui';
 import { fetchStalls, type Stall } from './api.ts';
 import { CartBar } from './CartBar.tsx';
 import { Message } from './Message.tsx';
+import { formatTime } from './deadline.ts';
 import { RecentOrders } from './RecentOrders.tsx';
+import { stallState } from './stall-state.ts';
+import { useNow } from './useNow.ts';
 import styles from './StallList.module.css';
 
 // The home screen: the customer's own orders in progress, then the stalls.
@@ -59,9 +62,12 @@ function Stalls() {
 
 function HawkerCentre({ name, stalls }: { name: string; stalls: Stall[] }) {
   const headingId = useId();
-  const openCount = stalls.filter((s) => s.isOpen).length;
-  // Open stalls first; within each group keep the API's order (by stall number).
-  const sorted = [...stalls.filter((s) => s.isOpen), ...stalls.filter((s) => !s.isOpen)];
+  // Ticks, so a stall's pause ends on screen when it ends.
+  const now = useNow(15_000);
+  const taking = (stall: Stall) => stallState(stall, now).takingOrders;
+  const openCount = stalls.filter(taking).length;
+  // Stalls taking orders first; within each group keep the API's order (by stall number).
+  const sorted = [...stalls.filter(taking), ...stalls.filter((s) => !taking(s))];
 
   return (
     <section className={styles.centre} aria-labelledby={headingId}>
@@ -74,7 +80,7 @@ function HawkerCentre({ name, stalls }: { name: string; stalls: Stall[] }) {
       <ul className={styles.list}>
         {sorted.map((stall) => (
           <li key={stall.id}>
-            <StallCard stall={stall} />
+            <StallCard stall={stall} now={now} />
           </li>
         ))}
       </ul>
@@ -84,20 +90,23 @@ function HawkerCentre({ name, stalls }: { name: string; stalls: Stall[] }) {
 
 // The whole card is one link to the stall's menu. Closed stalls link too:
 // their menu can still be browsed.
-function StallCard({ stall }: { stall: Stall }) {
+function StallCard({ stall, now }: { stall: Stall; now: number }) {
+  const { takingOrders, pausedUntil } = stallState(stall, now);
   return (
     <Link to={`/stalls/${stall.id}`} className={styles.cardLink}>
-      <article className={styles.card} data-open={stall.isOpen} aria-label={stall.name}>
+      <article className={styles.card} data-open={takingOrders} aria-label={stall.name}>
         {stall.imageUrl && (
           // alt="": the stall's name is the heading right below.
           <img className={styles.photo} src={stall.imageUrl} alt="" loading="lazy" />
         )}
         <div className={styles.top}>
           <h3 className={styles.name}>{stall.name}</h3>
-          {stall.isOpen ? (
+          {takingOrders ? (
             <WaitBadge minutes={stall.avgPrepMinutes} />
           ) : (
-            <span className={styles.closed}>Closed</span>
+            <span className={styles.closed}>
+              {pausedUntil ? `Paused till ${formatTime(pausedUntil)}` : 'Closed'}
+            </span>
           )}
         </div>
         <div className={styles.meta}>

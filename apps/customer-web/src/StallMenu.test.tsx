@@ -119,6 +119,17 @@ describe('StallMenu', () => {
     expect(screen.queryByRole('button', { name: /^Add/ })).not.toBeInTheDocument();
   });
 
+  it('lets customers browse a paused stall but not order, and says when it reopens', async () => {
+    serveStall(makeStall({ pausedUntil: '2099-01-01T04:45:00.000Z' }));
+
+    renderApp(`/stalls/${STALL_ID}`);
+
+    expect(await screen.findByText('Paused till 12:45 pm')).toBeInTheDocument();
+    expect(screen.getByText(/You can order again from 12:45 pm/)).toBeInTheDocument();
+    expect(screen.getByRole('article', { name: 'Steamed Chicken Rice' })).toBeInTheDocument();
+    expect(screen.queryByRole('button', { name: /^Add/ })).not.toBeInTheDocument();
+  });
+
   it('says so when the stall does not exist', async () => {
     mockFetch({ [STALL_URL]: () => jsonResponse({ message: 'Stall not found' }, 404) });
 

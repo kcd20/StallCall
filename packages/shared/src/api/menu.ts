@@ -14,6 +14,10 @@ export const StallSummarySchema = z.object({
     .string()
     .nullable()
     .describe('A photo of the stall front: a full URL, or a path on menu-service'),
+  pausedUntil: z.iso
+    .datetime()
+    .nullable()
+    .describe('UTC. Not taking new orders until then (the stall is too busy); null if not paused'),
 });
 
 export const DishSchema = z.object({

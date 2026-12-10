@@ -121,6 +121,7 @@ function fakeMenu(
         id,
         name: 'Ah Kow Chicken Rice',
         isOpen: true,
+        pausedUntil: null,
         dishes: MENU_DISHES.map((d) => ({ ...d, isAvailable: true })),
         ...changes[id],
       };
@@ -824,6 +825,15 @@ describe('POST /checkouts checks the menu', () => {
     await app.close();
   });
 
+  it('takes orders again once a pause has ended', async () => {
+    const { app, place } = setup(
+      fakeMenu({ [LAKSA_STALL]: { pausedUntil: new Date(Date.now() - 60_000).toISOString() } }),
+    );
+
+    expect((await place(twoStalls)).statusCode).toBe(201);
+    await app.close();
+  });
+
   it('asks menu-service about every stall in the checkout', async () => {
     const { app, menu, place } = setup();
 
@@ -838,6 +848,16 @@ describe('POST /checkouts checks the menu', () => {
       'a closed stall',
       { [LAKSA_STALL]: { name: 'Katong Corner Laksa', isOpen: false } },
       'Katong Corner Laksa is closed',
+    ],
+    [
+      'a stall that paused new orders',
+      {
+        [LAKSA_STALL]: {
+          name: 'Katong Corner Laksa',
+          pausedUntil: new Date(Date.now() + 10 * 60_000).toISOString(),
+        },
+      },
+      'Katong Corner Laksa has paused new orders for a few minutes',
     ],
     [
       'an unavailable dish',

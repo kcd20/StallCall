@@ -12,16 +12,19 @@ datasource db {
 }
 
 model Stall {
-  id             String  @id @default(uuid()) @db.Uuid
+  id             String    @id @default(uuid()) @db.Uuid
   name           String
-  stallNumber    String  @map("stall_number") // e.g. "#01-23"
-  hawkerCentre   String  @map("hawker_centre")
+  stallNumber    String    @map("stall_number") // e.g. "#01-23"
+  hawkerCentre   String    @map("hawker_centre")
   cuisine        String
-  isOpen         Boolean @default(true) @map("is_open")
-  avgPrepMinutes Int     @default(10) @map("avg_prep_minutes")
+  isOpen         Boolean   @default(true) @map("is_open")
+  avgPrepMinutes Int       @default(10) @map("avg_prep_minutes")
   // A photo of the stall front: a full URL, or a path on this service such as
   // /images/stalls/ah-kow-chicken-rice.jpg.
-  imageUrl       String? @map("image_url")
+  imageUrl       String?   @map("image_url")
+  // Too busy: no new orders until this time (a stall pauses for 15 or 30
+  // minutes from its tablet). null, or in the past: taking orders.
+  pausedUntil    DateTime? @map("paused_until") @db.Timestamptz(3)
   dishes         Dish[]
 
   @@unique([hawkerCentre, stallNumber])

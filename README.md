@@ -648,10 +648,10 @@ Library; ESLint and Prettier; GitHub Actions, Docker, Render, Neon, CloudAMQP an
 ## Known limitations and next steps
 
 - **No sign-in for stalls, on purpose.** The dashboard is open so that anyone trying the demo can
-  pick a stall and move its orders. A real deployment would add sign-in per stall (for example a
-  PIN that returns a signed token, checked by each service). Changing the menu itself (opening or
-  closing a stall, editing dishes and prices) already needs an admin key; without one configured,
-  menu editing is turned off.
+  pick a stall and run it: move orders along, mark dishes sold out, open or close, pause new
+  orders. A real deployment would add sign-in per stall (for example a PIN that returns a signed
+  token, checked by each service). What customers pay or can buy is different: changing prices or
+  adding dishes needs an admin key, and without one configured it is turned off.
 - **Stripe isn't implemented.** The provider interface already has a `handleWebhook` method for
   it; the webhook route and signature checks are still to do.
 - **One database user for all services.** Separate users per schema would enforce the ownership

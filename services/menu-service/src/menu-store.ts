@@ -22,6 +22,22 @@ export interface MenuStore {
   updateDish(id: string, changes: UpdateDishBody): Promise<Dish | null>;
 }
 
+// Prisma gives a Date; the API sends an ISO 8601 string in UTC.
+function stallToApi<T extends { pausedUntil: Date | null }>({ pausedUntil, ...stall }: T) {
+  return { ...stall, pausedUntil: pausedUntil?.toISOString() ?? null };
+}
+
+// What the database changes for an UpdateStallBody: a pause of N minutes is
+// stored as the time it ends, worked out on the server's clock.
+function stallChanges({ pauseMinutes, ...changes }: UpdateStallBody, now = Date.now()) {
+  return {
+    ...definedOnly(changes),
+    ...(pauseMinutes === undefined
+      ? {}
+      : { pausedUntil: pauseMinutes > 0 ? new Date(now + pauseMinutes * 60_000) : null }),
+  };
+}
+
 const stallSummaryFields = {
   id: true,
   name: true,
@@ -31,6 +47,7 @@ const stallSummaryFields = {
   isOpen: true,
   avgPrepMinutes: true,
   imageUrl: true,
+  pausedUntil: true,
 } as const;
 
 const dishFields = {
@@ -74,26 +91,32 @@ function definedOnly<T extends object>(changes: T): DefinedOnly<T> {
 
 export function createPrismaMenuStore(db: Db): MenuStore {
   return {
-    listStalls: () =>
-      db.stall.findMany({
-        select: stallSummaryFields,
-        orderBy: [{ hawkerCentre: 'asc' }, { stallNumber: 'asc' }],
-      }),
+    listStalls: async () =>
+      (
+        await db.stall.findMany({
+          select: stallSummaryFields,
+          orderBy: [{ hawkerCentre: 'asc' }, { stallNumber: 'asc' }],
+        })
+      ).map(stallToApi),
 
-    getStall: (id) =>
-      db.stall.findUnique({
+    getStall: async (id) => {
+      const stall = await db.stall.findUnique({
         where: { id },
         select: {
           ...stallSummaryFields,
           // Also fetch this stall's dishes, in the same query.
           dishes: { select: dishFields, orderBy: { name: 'asc' } },
         },
-      }),
+      });
+      return stall && stallToApi(stall);
+    },
 
-    updateStall: (id, changes) =>
-      nullIfMissing(
-        db.stall.update({ where: { id }, data: definedOnly(changes), select: stallSummaryFields }),
-      ),
+    updateStall: async (id, changes) => {
+      const stall = await nullIfMissing(
+        db.stall.update({ where: { id }, data: stallChanges(changes), select: stallSummaryFields }),
+      );
+      return stall && stallToApi(stall);
+    },
 
     createDish: (stallId, dish) =>
       nullIfMissing(db.dish.create({ data: { ...dish, stallId }, select: dishFields })),

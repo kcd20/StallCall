@@ -14,6 +14,7 @@ export function makeStall(overrides: Partial<Stall> = {}): Stall {
     isOpen: true,
     avgPrepMinutes: 5,
     imageUrl: null,
+    pausedUntil: null,
     ...overrides,
   };
 }

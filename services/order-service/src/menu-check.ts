@@ -28,12 +28,17 @@ export function priceOrders(
   orders: CreateCheckoutBody['orders'],
   // Each stall in the checkout, as menu-service returned it (null: not found).
   stalls: ReadonlyMap<string, MenuServiceStall | null>,
+  now = Date.now(),
 ): MenuCheck {
   const priced: PricedOrder[] = [];
   for (const order of orders) {
     const stall = stalls.get(order.stallId);
     if (!stall) return { ok: false, message: 'A stall in this order no longer exists' };
     if (!stall.isOpen) return { ok: false, message: `${stall.name} is closed` };
+    // Too busy for now: the stall paused new orders from its tablet.
+    if (stall.pausedUntil && Date.parse(stall.pausedUntil) > now) {
+      return { ok: false, message: `${stall.name} has paused new orders for a few minutes` };
+    }
 
     const items: PricedItem[] = [];
     for (const { dishId, quantity, notes } of order.items) {

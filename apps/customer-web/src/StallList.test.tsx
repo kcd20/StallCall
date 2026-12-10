@@ -14,6 +14,7 @@ function makeStall(overrides: Partial<Stall>): Stall {
     isOpen: true,
     avgPrepMinutes: 5,
     imageUrl: null,
+    pausedUntil: null,
     ...overrides,
   };
 }
@@ -121,6 +122,29 @@ describe('StallList', () => {
     const closed = screen.getByRole('article', { name: 'Closed Stall' });
     expect(closed).toHaveTextContent('Closed');
     expect(within(closed).queryByText(/About \d+ minutes?/)).not.toBeInTheDocument();
+  });
+
+  it('marks a stall that paused new orders, with when it takes them again', async () => {
+    mockFetch({
+      [STALLS_URL]: () =>
+        jsonResponse({
+          stalls: [
+            makeStall({ name: 'Busy Stall', pausedUntil: '2099-01-01T04:45:00.000Z' }),
+            makeStall({ name: 'Open Stall' }),
+          ],
+        }),
+    });
+
+    renderApp('/');
+
+    await screen.findByRole('article', { name: 'Open Stall' });
+    const busy = screen.getByRole('article', { name: 'Busy Stall' });
+    expect(busy).toHaveTextContent('Paused till 12:45 pm');
+    expect(within(busy).queryByText(/About \d+ minutes?/)).not.toBeInTheDocument();
+    // Listed after the stalls taking orders, and not counted as open.
+    const names = screen.getAllByRole('article').map((card) => card.getAttribute('aria-label'));
+    expect(names).toEqual(['Open Stall', 'Busy Stall']);
+    expect(screen.getByText('1 of 2 stalls open')).toBeInTheDocument();
   });
 
   it('links each stall to its menu', async () => {

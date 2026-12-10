@@ -48,7 +48,26 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
         isOpen: true,
         avgPrepMinutes: 10,
         imageUrl: null,
+        pausedUntil: null,
       });
+    });
+  });
+
+  describe('pausing new orders', () => {
+    it('stores a pause as the time it ends, and clears it with 0', async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+
+      const paused = await store.updateStall(stall.id, { pauseMinutes: 30 });
+      const minutesLeft = (Date.parse(paused!.pausedUntil!) - Date.now()) / 60_000;
+      expect(minutesLeft).toBeGreaterThan(29.9);
+      expect(minutesLeft).toBeLessThanOrEqual(30);
+      expect((await store.getStall(stall.id))?.pausedUntil).toBe(paused!.pausedUntil);
+      // Other changes leave a pause alone.
+      expect((await store.updateStall(stall.id, { avgPrepMinutes: 8 }))?.pausedUntil).toBe(
+        paused!.pausedUntil,
+      );
+
+      expect((await store.updateStall(stall.id, { pauseMinutes: 0 }))?.pausedUntil).toBeNull();
     });
   });
 

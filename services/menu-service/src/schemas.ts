@@ -38,12 +38,26 @@ const priceCents = z
 // is almost always a client bug (e.g. a misspelt field name, which Zod drops).
 const atLeastOneField = (body: object) => Object.values(body).some((v) => v !== undefined);
 
+// What a stall changes from its tablet. No admin key needed (see app.ts).
 export const UpdateStallBodySchema = z
   .object({
     isOpen: z.boolean().optional(),
     avgPrepMinutes: z.int().min(1).max(120).optional(),
+    pauseMinutes: z
+      .int()
+      .min(0)
+      .max(120)
+      .optional()
+      .describe('Stop new orders for this many minutes from now; 0 takes them again'),
   })
-  .refine(atLeastOneField, { message: 'Provide isOpen and/or avgPrepMinutes' });
+  .refine(atLeastOneField, {
+    message: 'Provide isOpen, avgPrepMinutes and/or pauseMinutes',
+  });
+
+// Sold out or back on: also from the stall's tablet, no admin key needed.
+export const UpdateDishAvailabilityBodySchema = z.object({
+  isAvailable: z.boolean(),
+});
 
 export const CreateDishBodySchema = z.object({
   name: z.string().trim().min(1).max(100),
@@ -64,3 +78,4 @@ export type UpdateStallBody = z.infer<typeof UpdateStallBodySchema>;
 // z.output: the shape after defaults are filled in.
 export type CreateDishBody = z.output<typeof CreateDishBodySchema>;
 export type UpdateDishBody = z.infer<typeof UpdateDishBodySchema>;
+export type UpdateDishAvailabilityBody = z.infer<typeof UpdateDishAvailabilityBodySchema>;

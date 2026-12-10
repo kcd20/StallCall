@@ -45,6 +45,7 @@ describe('menu-service client', () => {
       id: STALL,
       name: 'Ah Kow Chicken Rice',
       isOpen: true,
+      pausedUntil: null,
       dishes: [
         {
           id: '22222222-2222-4222-8222-222222222222',
@@ -55,6 +56,15 @@ describe('menu-service client', () => {
       ],
     });
     expect(fetch.mock.calls[0]![0]).toBe(`http://menu.test/stalls/${STALL}`);
+  });
+
+  it("keeps a stall's pause, and reads a menu-service from before pausing as not paused", async () => {
+    answer({ ...stall, pausedUntil: '2026-12-10T05:00:00.000Z' });
+    expect((await client.getStall(STALL))?.pausedUntil).toBe('2026-12-10T05:00:00.000Z');
+
+    // `stall` has no pausedUntil at all, as an older menu-service sends.
+    answer(stall);
+    expect((await client.getStall(STALL))?.pausedUntil).toBeNull();
   });
 
   it('returns null for a stall that does not exist', async () => {

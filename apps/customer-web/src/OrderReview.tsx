@@ -5,8 +5,11 @@ import { ApiError, fetchStalls, placeCheckout, type NewCheckout, type Stall } fr
 import { BackLink } from './BackLink.tsx';
 import { byStall, MAX_QUANTITY, totalCents, type Cart, type CartItem } from './cart/cart.ts';
 import { useCart } from './cart/useCart.ts';
+import { formatTime } from './deadline.ts';
 import { rememberCheckout } from './recent-checkouts.ts';
 import { formatPrice } from './money.ts';
+import { stallState } from './stall-state.ts';
+import { useNow } from './useNow.ts';
 import styles from './OrderReview.module.css';
 
 // Matches customerName in order-service: 1 to 50 characters after trimming.
@@ -31,9 +34,14 @@ function ReviewForm({ cart }: { cart: Cart }) {
   const findStall = (id: string) => stalls.data?.find((stall) => stall.id === id);
 
   const groups = byStall(cart);
-  const closedStalls = groups
+  // Ticks, so a stall's pause ends on screen when it ends.
+  const now = useNow(15_000);
+  const inOrder = groups
     .map((group) => findStall(group.stallId))
-    .filter((stall): stall is Stall => stall?.isOpen === false);
+    .filter((stall): stall is Stall => stall !== undefined);
+  const closedStalls = inOrder.filter((stall) => !stall.isOpen);
+  const pausedStalls = inOrder.filter((stall) => stallState(stall, now).pausedUntil !== null);
+  const blocked = closedStalls.length + pausedStalls.length > 0;
   // The slowest stall decides when everything is ready.
   const slowestMinutes = Math.max(
     0,
@@ -81,7 +89,13 @@ function ReviewForm({ cart }: { cart: Cart }) {
       </header>
 
       {groups.map(({ stallId, items }) => (
-        <StallGroup key={stallId} stallId={stallId} stall={findStall(stallId)} items={items} />
+        <StallGroup
+          key={stallId}
+          stallId={stallId}
+          stall={findStall(stallId)}
+          items={items}
+          now={now}
+        />
       ))}
 
       <Link to="/" className={styles.addStall}>
@@ -122,16 +136,18 @@ function ReviewForm({ cart }: { cart: Cart }) {
           {closedStalls.length === 1 ? 'its' : 'their'} dishes to order the rest.
         </p>
       )}
+      {pausedStalls.map((stall) => (
+        <p key={stall.id} className={styles.error} role="alert">
+          {stall.name} has paused new orders until {formatTime(stallState(stall, now).pausedUntil!)}
+          . Remove its dishes, or try again then.
+        </p>
+      ))}
 
-      <button
-        type="submit"
-        className={styles.placeOrder}
-        disabled={checkout.isPending || closedStalls.length > 0}
-      >
+      <button type="submit" className={styles.placeOrder} disabled={checkout.isPending || blocked}>
         <span>{checkout.isPending ? 'Placing order…' : 'Continue to payment'}</span>
         <span className={styles.placeOrderTotal}>{total}</span>
       </button>
-      {slowestMinutes > 0 && closedStalls.length === 0 && (
+      {slowestMinutes > 0 && !blocked && (
         <p className={styles.eta}>Usually ready in about {slowestMinutes} min</p>
       )}
     </form>
@@ -142,19 +158,25 @@ interface StallGroupProps {
   stallId: string;
   stall: Stall | undefined; // still loading, or menu-service is down
   items: CartItem[];
+  now: number;
 }
 
 // One stall's part of the order: what becomes that stall's own order.
-function StallGroup({ stallId, stall, items }: StallGroupProps) {
+function StallGroup({ stallId, stall, items, now }: StallGroupProps) {
   const name = stall?.name ?? 'Stall';
+  // Unknown (still loading): assume it's taking orders.
+  const state = stall ? stallState(stall, now) : { takingOrders: true, pausedUntil: null };
+  const label = state.pausedUntil
+    ? `Paused till ${formatTime(state.pausedUntil)}`
+    : state.takingOrders
+      ? stall?.stallNumber
+      : 'Closed';
 
   return (
-    <section className={styles.card} aria-label={name} data-closed={stall?.isOpen === false}>
+    <section className={styles.card} aria-label={name} data-closed={!state.takingOrders}>
       <div className={styles.stallTop}>
         <h2>{name}</h2>
-        <span className={styles.stallMeta}>
-          {stall?.isOpen === false ? 'Closed' : stall?.stallNumber}
-        </span>
+        <span className={styles.stallMeta}>{label}</span>
       </div>
       <ul className={styles.items}>
         {items.map((item) => (
