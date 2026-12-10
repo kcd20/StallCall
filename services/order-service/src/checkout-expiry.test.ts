@@ -32,6 +32,9 @@ function setup(batches: (Order[] | Error)[], graceMinutes = 5) {
   const published: OrderStatusChanged[] = [];
   const events: EventPublisher = {
     publish: async (event) => {
+      // Only screen updates are published directly; refund requests go
+      // through the outbox.
+      if (event.type !== 'OrderStatusChanged') throw new Error(`Unexpected ${event.type}`);
       published.push(event);
     },
   };

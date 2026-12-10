@@ -84,3 +84,25 @@ describe('payment events', () => {
     }
   });
 });
+
+describe('RefundRequested', () => {
+  const refund = {
+    type: 'RefundRequested',
+    eventId: '6f1c2a4e-0000-4000-8000-0000000000e1',
+    occurredAt: '2026-12-10T04:00:00.000Z',
+    orderId: 'order-1',
+    checkoutId: 'checkout-1',
+    amountCents: 650,
+    currency: 'SGD',
+    reason: 'Cancelled by the stall',
+  };
+
+  it('is one of the StallCall events', () => {
+    expect(StallCallEventSchema.parse(refund).type).toBe('RefundRequested');
+  });
+
+  it('refuses a refund of nothing, or with no reason', () => {
+    expect(StallCallEventSchema.safeParse({ ...refund, amountCents: 0 }).success).toBe(false);
+    expect(StallCallEventSchema.safeParse({ ...refund, reason: '' }).success).toBe(false);
+  });
+});

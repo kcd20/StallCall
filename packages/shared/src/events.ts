@@ -50,9 +50,27 @@ export const PaymentFailedSchema = PaymentEventSchema.extend({
 });
 export type PaymentFailed = z.infer<typeof PaymentFailedSchema>;
 
+// order-service owes the customer their money back for one order: it was
+// paid for, then cancelled (by the stall, or because the payment arrived after
+// the checkout had expired). payment-service refunds it. One refund per order,
+// so orderId doubles as the refund's idempotency key.
+export const RefundRequestedSchema = BaseEventSchema.extend({
+  type: z.literal('RefundRequested'),
+  orderId: z.string().min(1),
+  // The checkout whose payment is refunded (one payment covers all its orders).
+  checkoutId: z.string().min(1),
+  // The order's total: only this stall's part of the payment. SGD, integer cents.
+  amountCents: z.number().int().positive(),
+  currency: z.literal('SGD'),
+  // Why, for the records, e.g. "Cancelled by the stall".
+  reason: z.string().min(1),
+});
+export type RefundRequested = z.infer<typeof RefundRequestedSchema>;
+
 export const StallCallEventSchema = z.discriminatedUnion('type', [
   OrderStatusChangedSchema,
   PaymentSucceededSchema,
   PaymentFailedSchema,
+  RefundRequestedSchema,
 ]);
 export type StallCallEvent = z.infer<typeof StallCallEventSchema>;

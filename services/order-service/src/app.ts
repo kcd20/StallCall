@@ -39,6 +39,9 @@ export interface AppDeps {
   events: EventPublisher;
   // Where dish names, prices and availability come from.
   menu: MenuClient;
+  // The outbox relay: told when a refund request was just saved (a paid order
+  // cancelled), so it goes out now rather than on the relay's next round.
+  outbox?: { nudge(): void };
   // How long a customer has to pay for a checkout (default 15 minutes).
   payWithinMinutes?: number;
   // How far back a stall's board looks (default 3 hours). Older unfinished
@@ -98,6 +101,7 @@ function routes({
   store,
   events,
   menu,
+  outbox,
   payWithinMinutes = DEFAULT_PAY_WITHIN_MINUTES,
   boardWindowHours = DEFAULT_BOARD_WINDOW_HOURS,
 }: AppDeps): FastifyPluginAsyncZod {
@@ -263,6 +267,8 @@ function routes({
             .send(conflict('Order status changed while updating; fetch it and try again'));
         }
 
+        // Cancelling a paid order saved a refund request in the outbox.
+        if (to === 'CANCELLED') outbox?.nudge();
         announce(request.log, [orderStatusChanged(updated, from)]);
         return updated;
       },

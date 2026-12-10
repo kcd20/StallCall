@@ -25,7 +25,7 @@ function succeeded(): PaymentSucceeded {
 const quietLog = { info: () => {}, warn: () => {}, error: () => {} };
 
 // What the store says for a payment that needed no changes.
-const paidNothing: MarkPaidResult = { outcome: 'paid', moved: [] };
+const paidNothing: MarkPaidResult = { outcome: 'paid', moved: [], refunded: [] };
 
 async function eventually(check: () => boolean, ms = 3_000) {
   for (let waited = 0; waited < ms; waited += 20) {

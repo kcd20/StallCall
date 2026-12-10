@@ -16,6 +16,9 @@ export interface PaymentHandlerDeps {
   store: Pick<OrderStore, 'markCheckoutPaid'>;
   events: EventPublisher;
   log: Log;
+  // The outbox relay: told when a refund request was just saved, so it goes
+  // out now rather than on the relay's next round.
+  outbox?: { nudge(): void };
   // How long to hold a message we couldn't save before handing it back, so a
   // database outage doesn't turn into a tight retry loop.
   retryDelayMs?: number;
@@ -27,7 +30,7 @@ export interface PaymentHandlerDeps {
 // can try again, so order-service doesn't listen for it.)
 export async function handlePaymentMessage(
   body: unknown,
-  { store, events, log, retryDelayMs = 1_000 }: PaymentHandlerDeps,
+  { store, events, log, outbox, retryDelayMs = 1_000 }: PaymentHandlerDeps,
 ): Promise<ConsumerStatus> {
   const parsed = PaymentSucceededSchema.safeParse(body);
   if (!parsed.success) {
@@ -47,21 +50,25 @@ export async function handlePaymentMessage(
     return ConsumerStatus.REQUEUE;
   }
 
+  // Orders the payment arrived too late for: their refunds are in the outbox.
+  if (result.outcome !== 'not-found' && result.refunded.length > 0) {
+    outbox?.nudge();
+    log.warn(
+      { eventId, checkoutId, paymentId, orders: result.refunded },
+      'Payment arrived for cancelled orders; refunds requested',
+    );
+  }
+
   if (result.outcome === 'not-found') {
     log.warn({ eventId, checkoutId, paymentId }, 'Payment for a checkout that does not exist');
   } else if (result.outcome === 'expired') {
     // The payment finished before the deadline, but its event arrived after
     // the grace period (e.g. RabbitMQ was down for a while), and the orders
-    // were already cancelled. The customer has paid for nothing.
-    // TODO(refund): refund it. Until then, someone has to by hand.
-    log.error(
-      { eventId, checkoutId, paymentId, amountCents: parsed.data.amountCents },
-      'Payment arrived for an expired checkout; it needs a refund',
-    );
+    // were already cancelled. Refunded above; nothing goes to the stalls.
   } else if (result.moved.length === 0) {
     // Already handled (RabbitMQ delivers at least once), or the orders have
-    // since been cancelled. TODO(refund): a paid, cancelled order needs a refund.
-    log.info({ eventId, checkoutId }, 'Payment needed no changes; already handled');
+    // since been cancelled (and refunded above).
+    log.info({ eventId, checkoutId }, 'Payment needed no further changes');
   } else {
     announce(
       events,

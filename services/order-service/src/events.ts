@@ -1,17 +1,53 @@
 import {
   EVENTS_EXCHANGE,
   OrderStatusChangedSchema,
+  RefundRequestedSchema,
   type OrderStatus,
   type OrderStatusChanged,
+  type RefundRequested,
 } from '@stallcall/shared';
 import type { FastifyBaseLogger } from 'fastify';
 import { Connection } from 'rabbitmq-client';
+import { z } from 'zod';
 import type { Order } from './schemas.js';
+
+// Every event order-service publishes, as the shared contract defines them.
+export type OrderServiceEvent = OrderStatusChanged | RefundRequested;
+export const OrderServiceEventSchema = z.discriminatedUnion('type', [
+  OrderStatusChangedSchema,
+  RefundRequestedSchema,
+]);
 
 // Sends events to other services. Routes depend on this interface, so tests
 // can pass a fake that records what was published.
 export interface EventPublisher {
-  publish(event: OrderStatusChanged): Promise<void>;
+  publish(event: OrderServiceEvent): Promise<void>;
+}
+
+// Why an order's money is going back, as recorded on its RefundRequested.
+export const REFUND_REASONS = {
+  cancelledByStall: 'Cancelled by the stall',
+  paidAfterExpiry: 'Paid after the checkout expired',
+  paidAfterCancel: 'Cancelled before the payment arrived',
+} as const;
+
+// The event asking payment-service to refund one paid, cancelled order: its
+// whole total. Checked against the shared contract before it is saved.
+export function refundRequested(
+  order: { id: string; checkoutId: string; totalCents: number },
+  reason: string,
+  occurredAt: Date,
+): RefundRequested {
+  return RefundRequestedSchema.parse({
+    type: 'RefundRequested',
+    eventId: crypto.randomUUID(),
+    occurredAt: occurredAt.toISOString(),
+    orderId: order.id,
+    checkoutId: order.checkoutId,
+    amountCents: order.totalCents,
+    currency: 'SGD',
+    reason,
+  });
 }
 
 // The event for an order that was just placed (previousStatus null) or that
@@ -35,8 +71,8 @@ export function orderStatusChanged(
 
 // Tells other services about saved changes, without making anyone wait for
 // RabbitMQ. Best effort: if a publish fails it is logged and the change stays
-// saved; the apps' polling still picks it up. (Payments, which must not be
-// lost, go through payment-service's outbox instead.)
+// saved; the apps' polling still picks it up. (Events that must not be lost,
+// such as RefundRequested, go through the outbox instead.)
 export function announce(
   events: EventPublisher,
   log: Pick<FastifyBaseLogger, 'error'>,
@@ -75,7 +111,7 @@ export function createRabbitPublisher(
   return {
     async publish(event) {
       // Check our own output against the shared contract before sending it.
-      const body = OrderStatusChangedSchema.parse(event);
+      const body = OrderServiceEventSchema.parse(event);
       await publisher.send(
         // durable: RabbitMQ writes the message to disk, so it survives a restart.
         { exchange: EVENTS_EXCHANGE, routingKey: body.type, durable: true },

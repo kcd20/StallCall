@@ -23,6 +23,15 @@ enum OrderStatus {
   @@schema("orders")
 }
 
+// Money owed back on an order that was paid for, then cancelled. null: no
+// refund owed (never paid, or not cancelled).
+enum RefundStatus {
+  PENDING // requested from payment-service (RefundRequested is in the outbox)
+  REFUNDED // payment-service has refunded it
+
+  @@schema("orders")
+}
+
 // One customer paying once for orders from several stalls. Each stall still
 // gets its own Order, so each stall's queue only ever sees its own dishes.
 model Checkout {
@@ -45,22 +54,27 @@ model Checkout {
 }
 
 model Order {
-  id           String      @id @default(uuid()) @db.Uuid
+  id           String        @id @default(uuid()) @db.Uuid
   // The checkout this order was placed in. Every order is placed in one now;
   // null only for orders from before checkouts existed (the old POST /orders).
-  checkoutId   String?     @map("checkout_id") @db.Uuid
-  checkout     Checkout?   @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
+  checkoutId   String?       @map("checkout_id") @db.Uuid
+  checkout     Checkout?     @relation(fields: [checkoutId], references: [id], onDelete: Restrict)
   // Short label shown to customers and called out at the stall, e.g. "A042".
   // Not unique forever: it cycles, so `id` is the real identifier.
-  orderNumber  String      @map("order_number")
+  orderNumber  String        @map("order_number")
   // A stall in menu-service. Deliberately no foreign key: that table lives in
   // another service's schema, which this service must not depend on.
-  stallId      String      @map("stall_id") @db.Uuid
-  customerName String      @map("customer_name")
-  status       OrderStatus @default(PENDING_PAYMENT)
-  totalCents   Int         @map("total_cents") // SGD, integer cents
-  createdAt    DateTime    @default(now()) @map("created_at") @db.Timestamptz(3)
-  updatedAt    DateTime    @updatedAt @map("updated_at") @db.Timestamptz(3)
+  stallId      String        @map("stall_id") @db.Uuid
+  customerName String        @map("customer_name")
+  status       OrderStatus   @default(PENDING_PAYMENT)
+  totalCents   Int           @map("total_cents") // SGD, integer cents
+  createdAt    DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt    DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  // Set to PENDING, together with its RefundRequested event, when a paid order
+  // is cancelled; the whole order total is refunded.
+  refundStatus RefundStatus? @map("refund_status")
+  // When payment-service confirmed the refund.
+  refundedAt   DateTime?     @map("refunded_at") @db.Timestamptz(3)
   items        OrderItem[]
 
   // Serves "this stall's orders, filtered by status, newest first".
@@ -85,5 +99,29 @@ model OrderItem {
 
   @@index([orderId])
   @@map("order_items")
+  @@schema("orders")
+}
+
+// Events waiting to be published to RabbitMQ (the "transactional outbox"), for
+// the ones that must not be lost: RefundRequested. Saved in the same
+// transaction as the change they describe; the shared relay in
+// @stallcall/shared/outbox publishes them. (OrderStatusChanged doesn't need
+// this: it only refreshes screens, which also poll.)
+model OutboxEvent {
+  // The event's own eventId, so consumers can skip duplicates.
+  id          String    @id @db.Uuid
+  // e.g. "RefundRequested"; also the RabbitMQ routing key.
+  type        String
+  // The whole event, valid under @stallcall/shared's schema.
+  payload     Json
+  createdAt   DateTime  @default(now()) @map("created_at") @db.Timestamptz(3)
+  // When RabbitMQ confirmed it; null while waiting to be sent.
+  publishedAt DateTime? @map("published_at") @db.Timestamptz(3)
+  // Failed send attempts so far, and the last error, to spot a stuck event.
+  attempts    Int       @default(0)
+  lastError   String?   @map("last_error")
+
+  @@index([publishedAt, createdAt])
+  @@map("outbox_events")
   @@schema("orders")
 }

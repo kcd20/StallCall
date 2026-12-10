@@ -282,6 +282,107 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
     });
   });
 
+  describe('refunds', () => {
+    // What the outbox holds: the events waiting to be sent, oldest first.
+    const outbox = async () =>
+      (await db.outboxEvent.findMany({ orderBy: { createdAt: 'asc' } })).map((row) => row.payload);
+    const refundOf = async (id: string) =>
+      (await db.order.findUnique({ where: { id }, select: { refundStatus: true } }))?.refundStatus;
+
+    it('requests a refund, with the change, when a stall cancels a paid order', async () => {
+      const paid = await checkout();
+      await pay(paid.id);
+      const order = paid.orders[0]!;
+
+      await store.updateStatus(order.id, 'RECEIVED', 'CANCELLED');
+
+      expect(await refundOf(order.id)).toBe('PENDING');
+      expect(await outbox()).toEqual([
+        expect.objectContaining({
+          type: 'RefundRequested',
+          orderId: order.id,
+          checkoutId: paid.id,
+          amountCents: 450, // this stall's order only, not the whole checkout
+          currency: 'SGD',
+          reason: 'Cancelled by the stall',
+        }),
+      ]);
+      // The other stall's order is untouched.
+      expect(await refundOf(paid.orders[1]!.id)).toBeNull();
+    });
+
+    it('requests nothing when an unpaid order is cancelled', async () => {
+      const unpaid = await checkout();
+
+      await store.updateStatus(unpaid.orders[0]!.id, 'PENDING_PAYMENT', 'CANCELLED');
+
+      expect(await refundOf(unpaid.orders[0]!.id)).toBeNull();
+      expect(await outbox()).toEqual([]);
+    });
+
+    it('requests nothing when the cancel loses to another change', async () => {
+      const paid = await checkout();
+      await pay(paid.id);
+      const order = paid.orders[0]!;
+      await store.updateStatus(order.id, 'RECEIVED', 'PREPARING');
+
+      // Read as RECEIVED a moment ago, but it is PREPARING now: refused.
+      expect(await store.updateStatus(order.id, 'RECEIVED', 'CANCELLED')).toBeNull();
+      expect(await outbox()).toEqual([]);
+    });
+
+    it('refunds every order once when the payment arrives after the checkout expired', async () => {
+      const expired = await checkout(minutesAgo(10));
+      await store.expireCheckouts(new Date());
+
+      const result = await store.markCheckoutPaid(expired.id);
+
+      const ids = expired.orders.map((o) => o.id);
+      expect(result).toEqual({ outcome: 'expired', refunded: ids });
+      expect(await outbox()).toEqual(
+        ids.map((orderId) =>
+          expect.objectContaining({ orderId, reason: 'Paid after the checkout expired' }),
+        ),
+      );
+      // The same payment event again: nothing more.
+      expect(await store.markCheckoutPaid(expired.id)).toEqual({
+        outcome: 'expired',
+        refunded: [],
+      });
+      expect(await outbox()).toHaveLength(2);
+    });
+
+    it('refunds an order cancelled before the payment arrived, and sends the rest on', async () => {
+      const both = await checkout();
+      const [kept, cancelled] = both.orders as [Order, Order];
+      await store.updateStatus(cancelled.id, 'PENDING_PAYMENT', 'CANCELLED');
+
+      const result = await store.markCheckoutPaid(both.id);
+
+      expect(result).toMatchObject({ outcome: 'paid', refunded: [cancelled.id] });
+      expect(result.outcome === 'paid' && result.moved.map((o) => o.id)).toEqual([kept.id]);
+      expect(await outbox()).toEqual([
+        expect.objectContaining({
+          orderId: cancelled.id,
+          reason: 'Cancelled before the payment arrived',
+        }),
+      ]);
+    });
+
+    it('does not request a second refund when the payment event comes again', async () => {
+      const paid = await checkout();
+      await pay(paid.id);
+      await store.updateStatus(paid.orders[0]!.id, 'RECEIVED', 'CANCELLED');
+
+      expect(await store.markCheckoutPaid(paid.id)).toEqual({
+        outcome: 'paid',
+        moved: [],
+        refunded: [],
+      });
+      expect(await outbox()).toHaveLength(1);
+    });
+  });
+
   describe('expireCheckouts', () => {
     it('cancels the unpaid orders of checkouts past the cutoff and marks them expired', async () => {
       const overdue = await checkout(minutesAgo(10));

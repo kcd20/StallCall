@@ -1,10 +1,16 @@
+import {
+  createOutboxCleanup,
+  createOutboxRelay,
+  DEFAULT_RETENTION_DAYS,
+} from '@stallcall/shared/outbox';
 import { z } from 'zod';
 import { buildApp, DEFAULT_BOARD_WINDOW_HOURS, DEFAULT_PAY_WITHIN_MINUTES } from './app.js';
 import { createCheckoutExpiry, DEFAULT_EXPIRY_GRACE_MINUTES } from './checkout-expiry.js';
 import { createDb } from './db.js';
-import { createRabbitPublisher } from './events.js';
+import { createRabbitPublisher, OrderServiceEventSchema } from './events.js';
 import { createPrismaOrderStore } from './order-store.js';
 import { createMenuClient } from './menu-client.js';
+import { createOutboxTable } from './outbox.js';
 import { createPaymentConsumer } from './payment-consumer.js';
 
 const env = z
@@ -25,6 +31,8 @@ const env = z
       .number()
       .nonnegative()
       .default(DEFAULT_EXPIRY_GRACE_MINUTES),
+    // How long sent outbox events are kept before the clean-up deletes them.
+    OUTBOX_RETENTION_DAYS: z.coerce.number().positive().default(DEFAULT_RETENTION_DAYS),
     // Comma-separated web addresses of the apps, e.g.
     // "https://stallcall.pages.dev,https://stallcall-stalls.pages.dev".
     CORS_ORIGINS: z
@@ -50,16 +58,32 @@ const app = buildApp(
     store,
     events,
     menu: createMenuClient(env.MENU_SERVICE_URL),
+    outbox: { nudge: () => relay.nudge() },
     payWithinMinutes: env.CHECKOUT_PAY_MINUTES,
     boardWindowHours: env.BOARD_WINDOW_HOURS,
     corsOrigins: env.CORS_ORIGINS,
   },
   { logger: true },
 );
+// Publishes the events saved in the outbox (refund requests), and deletes
+// sent ones once they're old.
+const outboxTable = createOutboxTable(db);
+const relay = createOutboxRelay({
+  table: outboxTable,
+  schema: OrderServiceEventSchema,
+  events,
+  log: app.log.child({ component: 'outbox-relay' }),
+});
+const cleanup = createOutboxCleanup({
+  table: outboxTable,
+  log: app.log.child({ component: 'outbox-cleanup' }),
+  retentionDays: env.OUTBOX_RETENTION_DAYS,
+});
 // Moves a checkout's orders on when its payment succeeds.
 const payments = createPaymentConsumer(env.RABBITMQ_URL, {
   store,
   events,
+  outbox: { nudge: () => relay.nudge() },
   log: app.log.child({ component: 'payment-consumer' }),
 });
 
@@ -72,10 +96,13 @@ const expiry = createCheckoutExpiry({
 });
 
 // Stop taking payment events and expiring checkouts first (unfinished
-// messages go back to the queue), then close the connections.
+// messages go back to the queue), then finish the outbox round in progress,
+// then close the connections.
 app.addHook('onClose', async () => {
   await payments.close();
   await expiry.stop();
+  await relay.stop();
+  await cleanup.stop();
   await events.close();
   await db.$disconnect();
 });
@@ -83,6 +110,8 @@ app.addHook('onClose', async () => {
 try {
   await app.listen({ port: env.PORT, host: env.HOST });
   expiry.start();
+  relay.start();
+  cleanup.start();
 } catch (err) {
   app.log.error(err);
   process.exit(1);

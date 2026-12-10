@@ -16,6 +16,8 @@ export function createTestDb(): Db {
 // Deletes every row this service owns and restarts the order numbers at A001,
 // so each test starts from an empty database.
 export async function emptyTables(db: Db): Promise<void> {
-  await db.$executeRawUnsafe('TRUNCATE orders.order_items, orders.orders, orders.checkouts');
+  await db.$executeRawUnsafe(
+    'TRUNCATE orders.order_items, orders.orders, orders.checkouts, orders.outbox_events',
+  );
   await db.$executeRawUnsafe('ALTER SEQUENCE orders.order_number_seq RESTART');
 }

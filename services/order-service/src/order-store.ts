@@ -1,4 +1,5 @@
 import type { Db } from './db.js';
+import { REFUND_REASONS, refundRequested } from './events.js';
 import { Prisma } from './generated/prisma/client.js';
 import { formatOrderNumber } from './order-number.js';
 import type { PricedOrder } from './menu-check.js';
@@ -17,13 +18,17 @@ export interface NewCheckout {
   orders: NewStallOrder[];
 }
 
-// What happened when a checkout's payment came in.
+// What happened when a checkout's payment came in. `refunded`: the ids of
+// orders that were already cancelled, so the payment for them goes back (a
+// RefundRequested for each is now in the outbox). Empty when none, or when the
+// same payment was already handled.
 export type MarkPaidResult =
   // Its unpaid orders moved to RECEIVED: these ones. Empty when there were
   // none, e.g. the same payment was already handled.
-  | { outcome: 'paid'; moved: Order[] }
-  // Too late: the checkout had already expired and its orders were cancelled.
-  | { outcome: 'expired' }
+  | { outcome: 'paid'; moved: Order[]; refunded: string[] }
+  // Too late: the checkout had already expired and its orders were cancelled,
+  // so the whole payment is refunded.
+  | { outcome: 'expired'; refunded: string[] }
   | { outcome: 'not-found' };
 
 // Everything the routes need from the database. Routes depend on this
@@ -40,9 +45,11 @@ export interface OrderStore {
   listStallOrders(stallId: string, status?: OrderStatus, since?: Date): Promise<Order[]>;
   // Changes the status only if it is still `from`. Returns null when it
   // isn't (someone else changed it first) or the order doesn't exist.
+  // Cancelling a paid order also requests its refund, in the same transaction.
   updateStatus(id: string, from: OrderStatus, to: OrderStatus): Promise<Order | null>;
   // The checkout was paid: moves its orders that are still PENDING_PAYMENT to
-  // RECEIVED, unless the checkout has expired.
+  // RECEIVED, unless the checkout has expired. Any of its orders that were
+  // cancelled before the payment arrived get a refund requested.
   markCheckoutPaid(checkoutId: string): Promise<MarkPaidResult>;
   // Nobody paid in time: for checkouts whose deadline passed before `cutoff`,
   // cancels their unpaid orders and marks them expired. Returns the cancelled
@@ -107,6 +114,34 @@ const checkoutFields = {
   orders: { select: orderFields, orderBy: { orderNumber: 'asc' } },
 } as const;
 
+type Tx = Prisma.TransactionClient;
+
+// Marks the order's refund PENDING and saves its RefundRequested to the
+// outbox, inside the caller's transaction: the refund is requested if and only
+// if the change that made it owed is saved.
+async function requestRefund(
+  tx: Tx,
+  order: { id: string; checkoutId: string; totalCents: number },
+  reason: string,
+) {
+  await tx.order.update({ where: { id: order.id }, data: { refundStatus: 'PENDING' } });
+  const event = refundRequested(order, reason, new Date());
+  await tx.outboxEvent.create({ data: { id: event.eventId, type: event.type, payload: event } });
+}
+
+// A payment for `checkoutId` has arrived: every order of it that is already
+// cancelled, and has no refund yet, is owed its money back. Returns their ids.
+// `refundStatus: null` makes a repeated payment event request nothing twice.
+async function refundCancelledOrders(tx: Tx, checkoutId: string, reason: string) {
+  const owed = await tx.order.findMany({
+    where: { checkoutId, status: 'CANCELLED', refundStatus: null },
+    select: { id: true, totalCents: true },
+    orderBy: { orderNumber: 'asc' },
+  });
+  for (const order of owed) await requestRefund(tx, { ...order, checkoutId }, reason);
+  return owed.map((order) => order.id);
+}
+
 export function createPrismaOrderStore(db: Db): OrderStore {
   // The next `count` order numbers, from the sequence created in the
   // order_number_sequence migration. Postgres returns bigints.
@@ -166,22 +201,29 @@ export function createPrismaOrderStore(db: Db): OrderStore {
     },
 
     async updateStatus(id, from, to) {
-      try {
+      return db.$transaction(async (tx) => {
         // `status: from` in the WHERE makes this a compare-and-set: if another
         // request changed the status since we read it, no row matches and
-        // Prisma throws P2025 instead of overwriting their change.
-        const row = await db.order.update({
+        // nothing is overwritten.
+        const { count } = await tx.order.updateMany({
           where: { id, status: from },
           data: { status: to },
-          select: orderFields,
         });
-        return toApi(row);
-      } catch (err) {
-        if (err instanceof Prisma.PrismaClientKnownRequestError && err.code === 'P2025') {
-          return null;
+        if (count === 0) return null;
+
+        // Cancelling an order that was paid for (anything past
+        // PENDING_PAYMENT): its money goes back. Orders placed outside a
+        // checkout were never paid through payment-service, so nothing to refund.
+        const row = await tx.order.findUniqueOrThrow({ where: { id }, select: orderFields });
+        if (to === 'CANCELLED' && from !== 'PENDING_PAYMENT' && row.checkoutId) {
+          await requestRefund(
+            tx,
+            { id, checkoutId: row.checkoutId, totalCents: row.totalCents },
+            REFUND_REASONS.cancelledByStall,
+          );
         }
-        throw err;
-      }
+        return toApi(row);
+      });
     },
 
     async markCheckoutPaid(checkoutId) {
@@ -192,7 +234,16 @@ export function createPrismaOrderStore(db: Db): OrderStore {
         const [checkout] = await tx.$queryRaw<{ expired_at: Date | null }[]>`
           SELECT expired_at FROM orders.checkouts WHERE id = ${checkoutId}::uuid FOR UPDATE`;
         if (!checkout) return { outcome: 'not-found' as const };
-        if (checkout.expired_at) return { outcome: 'expired' as const };
+        if (checkout.expired_at) {
+          // The orders were cancelled for not being paid in time, but the
+          // payment went through after all: it all goes back.
+          const refunded = await refundCancelledOrders(
+            tx,
+            checkoutId,
+            REFUND_REASONS.paidAfterExpiry,
+          );
+          return { outcome: 'expired' as const, refunded };
+        }
 
         // Only orders still awaiting payment: if the same payment is handled
         // twice, the second finds none, so each order moves (and is announced) once.
@@ -206,7 +257,13 @@ export function createPrismaOrderStore(db: Db): OrderStore {
           select: orderFields,
           orderBy: { orderNumber: 'asc' },
         });
-        return { outcome: 'paid' as const, moved: rows.map(toApi) };
+        // e.g. a stall cancelled one of the orders while the customer was paying.
+        const refunded = await refundCancelledOrders(
+          tx,
+          checkoutId,
+          REFUND_REASONS.paidAfterCancel,
+        );
+        return { outcome: 'paid' as const, moved: rows.map(toApi), refunded };
       });
     },
 

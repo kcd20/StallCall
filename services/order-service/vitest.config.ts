@@ -12,5 +12,8 @@ export default defineConfig({
   test: {
     // Prepares the test database once, before any test file runs.
     globalSetup: ['./vitest.global-setup.ts'],
+    // The *.db.test.ts files share one test database and each empties it
+    // before every test, so they must not run at the same time.
+    fileParallelism: false,
   },
 });

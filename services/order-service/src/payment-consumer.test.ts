@@ -42,19 +42,33 @@ function setup(answer: MarkPaidResult | Error) {
   const published: OrderStatusChanged[] = [];
   const events: EventPublisher = {
     publish: async (event) => {
+      // Only screen updates are published directly; refund requests go
+      // through the outbox.
+      if (event.type !== 'OrderStatusChanged') throw new Error(`Unexpected ${event.type}`);
       published.push(event);
     },
   };
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
+  const outbox = { nudge: vi.fn() };
   const handle = (body: unknown) =>
-    handlePaymentMessage(body, { store: { markCheckoutPaid }, events, log, retryDelayMs: 0 });
-  return { handle, markCheckoutPaid, published, log };
+    handlePaymentMessage(body, {
+      store: { markCheckoutPaid },
+      events,
+      log,
+      outbox,
+      retryDelayMs: 0,
+    });
+  return { handle, markCheckoutPaid, published, log, outbox };
 }
 
 describe('handlePaymentMessage', () => {
   it("sends a paid checkout's orders to the stalls and announces each one", async () => {
     const orders = [receivedOrder('A001'), receivedOrder('A002')];
-    const { handle, markCheckoutPaid, published } = setup({ outcome: 'paid', moved: orders });
+    const { handle, markCheckoutPaid, published } = setup({
+      outcome: 'paid',
+      moved: orders,
+      refunded: [],
+    });
 
     expect(await handle(paymentSucceeded)).toBe(ConsumerStatus.ACK);
 
@@ -71,21 +85,46 @@ describe('handlePaymentMessage', () => {
   });
 
   it('acknowledges a duplicate without announcing anything again', async () => {
-    const { handle, published } = setup({ outcome: 'paid', moved: [] });
+    const { handle, published } = setup({ outcome: 'paid', moved: [], refunded: [] });
 
     expect(await handle(paymentSucceeded)).toBe(ConsumerStatus.ACK);
     expect(published).toEqual([]);
   });
 
-  it('flags a payment that arrived after its checkout expired, for a refund', async () => {
-    const { handle, published, log } = setup({ outcome: 'expired' });
+  it('sends the refunds for a payment that arrived after its checkout expired', async () => {
+    const { handle, published, log, outbox } = setup({
+      outcome: 'expired',
+      refunded: ['order-1', 'order-2'],
+    });
 
     expect(await handle(paymentSucceeded)).toBe(ConsumerStatus.ACK);
     expect(published).toEqual([]);
-    expect(log.error).toHaveBeenCalledWith(
-      expect.objectContaining({ checkoutId: CHECKOUT, amountCents: 900 }),
-      'Payment arrived for an expired checkout; it needs a refund',
+    // The store saved the requests; the relay is told to send them now.
+    expect(outbox.nudge).toHaveBeenCalledOnce();
+    expect(log.warn).toHaveBeenCalledWith(
+      expect.objectContaining({ checkoutId: CHECKOUT, orders: ['order-1', 'order-2'] }),
+      'Payment arrived for cancelled orders; refunds requested',
     );
+  });
+
+  it('sends the refund for an order cancelled while the customer paid, and the rest on', async () => {
+    const orders = [receivedOrder('A001')];
+    const { handle, published, outbox } = setup({
+      outcome: 'paid',
+      moved: orders,
+      refunded: ['order-2'],
+    });
+
+    expect(await handle(paymentSucceeded)).toBe(ConsumerStatus.ACK);
+    expect(published).toHaveLength(1);
+    expect(outbox.nudge).toHaveBeenCalledOnce();
+  });
+
+  it('does not nudge the outbox when nothing is refunded', async () => {
+    const { handle, outbox } = setup({ outcome: 'paid', moved: [], refunded: [] });
+
+    await handle(paymentSucceeded);
+    expect(outbox.nudge).not.toHaveBeenCalled();
   });
 
   it('acknowledges and logs a payment for a checkout that does not exist', async () => {
@@ -96,7 +135,7 @@ describe('handlePaymentMessage', () => {
   });
 
   it('drops a message that breaks the contract, without touching the database', async () => {
-    const { handle, markCheckoutPaid } = setup({ outcome: 'paid', moved: [] });
+    const { handle, markCheckoutPaid } = setup({ outcome: 'paid', moved: [], refunded: [] });
 
     expect(await handle({ ...paymentSucceeded, checkoutId: undefined })).toBe(ConsumerStatus.DROP);
     expect(await handle({ ...paymentSucceeded, type: 'PaymentFailed' })).toBe(ConsumerStatus.DROP);

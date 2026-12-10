@@ -85,6 +85,9 @@ function fakeEvents(): EventPublisher & { published: OrderStatusChanged[] } {
   return {
     published,
     publish: async (event) => {
+      // Only screen updates are published directly; refund requests go
+      // through the outbox.
+      if (event.type !== 'OrderStatusChanged') throw new Error(`Unexpected ${event.type}`);
       published.push(event);
     },
   };
@@ -282,6 +285,23 @@ describe('PATCH /orders/:id/status', () => {
     );
     const after = await app.inject({ method: 'GET', url: `/orders/${order.id}` });
     expect(after.json().status).toBe('PENDING_PAYMENT');
+  });
+
+  it('tells the outbox relay to send at once when an order is cancelled', async () => {
+    // The store saves the refund request; the route makes sure it goes now.
+    const outbox = { nudge: vi.fn() };
+    const withOutbox = buildApp({ menu: fakeMenu(), store, events: fakeEvents(), outbox });
+    const order = await placeOrder(withOutbox);
+    await markPaid(store, order.id);
+
+    await setStatus(withOutbox, order.id, 'PREPARING');
+    expect(outbox.nudge).not.toHaveBeenCalled();
+
+    const other = await placeOrder(withOutbox);
+    await markPaid(store, other.id);
+    await setStatus(withOutbox, other.id, 'CANCELLED');
+    expect(outbox.nudge).toHaveBeenCalledOnce();
+    await withOutbox.close();
   });
 
   it('still lets an unpaid order be cancelled', async () => {
