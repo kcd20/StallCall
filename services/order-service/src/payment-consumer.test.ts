@@ -50,15 +50,16 @@ function setup(answer: MarkPaidResult | Error) {
   };
   const log = { info: vi.fn(), warn: vi.fn(), error: vi.fn() };
   const outbox = { nudge: vi.fn() };
+  const markRefunded = vi.fn(async () => true);
   const handle = (body: unknown) =>
     handlePaymentMessage(body, {
-      store: { markCheckoutPaid },
+      store: { markCheckoutPaid, markRefunded },
       events,
       log,
       outbox,
       retryDelayMs: 0,
     });
-  return { handle, markCheckoutPaid, published, log, outbox };
+  return { handle, markCheckoutPaid, markRefunded, published, log, outbox };
 }
 
 describe('handlePaymentMessage', () => {
@@ -148,5 +149,46 @@ describe('handlePaymentMessage', () => {
     expect(await handle(paymentSucceeded)).toBe(ConsumerStatus.REQUEUE);
     expect(published).toEqual([]);
     expect(log.error).toHaveBeenCalledOnce();
+  });
+});
+
+describe('handlePaymentMessage: RefundSucceeded', () => {
+  const refundSucceeded = {
+    type: 'RefundSucceeded',
+    eventId: '6f1c2a4e-0000-4000-8000-0000000000e2',
+    occurredAt: '2026-12-10T04:00:01.000Z',
+    refundId: 'refund-1',
+    orderId: 'order-1',
+    checkoutId: CHECKOUT,
+    paymentId: 'payment-1',
+    amountCents: 650,
+    currency: 'SGD',
+  };
+
+  it('marks the order refunded, and nothing else', async () => {
+    const { handle, markRefunded, markCheckoutPaid, published } = setup({
+      outcome: 'paid',
+      moved: [],
+      refunded: [],
+    });
+
+    expect(await handle(refundSucceeded)).toBe(ConsumerStatus.ACK);
+    expect(markRefunded).toHaveBeenCalledWith('order-1');
+    expect(markCheckoutPaid).not.toHaveBeenCalled();
+    expect(published).toEqual([]);
+  });
+
+  it('acknowledges a refund that was already recorded', async () => {
+    const { handle, markRefunded } = setup({ outcome: 'paid', moved: [], refunded: [] });
+    markRefunded.mockResolvedValueOnce(false);
+
+    expect(await handle(refundSucceeded)).toBe(ConsumerStatus.ACK);
+  });
+
+  it('hands the message back to try again when the database fails', async () => {
+    const { handle, markRefunded } = setup({ outcome: 'paid', moved: [], refunded: [] });
+    markRefunded.mockRejectedValueOnce(new Error('database is restarting'));
+
+    expect(await handle(refundSucceeded)).toBe(ConsumerStatus.REQUEUE);
   });
 });

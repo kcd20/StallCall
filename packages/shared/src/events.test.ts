@@ -106,3 +106,21 @@ describe('RefundRequested', () => {
     expect(StallCallEventSchema.safeParse({ ...refund, reason: '' }).success).toBe(false);
   });
 });
+
+describe('RefundSucceeded', () => {
+  it('is one of the StallCall events', () => {
+    const refunded = {
+      type: 'RefundSucceeded',
+      eventId: '6f1c2a4e-0000-4000-8000-0000000000e2',
+      occurredAt: '2026-12-10T04:00:01.000Z',
+      refundId: 'refund-1',
+      orderId: 'order-1',
+      checkoutId: 'checkout-1',
+      paymentId: 'payment-1',
+      amountCents: 650,
+      currency: 'SGD',
+    };
+    expect(StallCallEventSchema.parse(refunded).type).toBe('RefundSucceeded');
+    expect(StallCallEventSchema.safeParse({ ...refunded, paymentId: '' }).success).toBe(false);
+  });
+});

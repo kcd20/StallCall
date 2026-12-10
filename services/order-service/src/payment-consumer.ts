@@ -1,10 +1,18 @@
-import { EVENTS_EXCHANGE, PaymentSucceededSchema } from '@stallcall/shared';
+import {
+  EVENTS_EXCHANGE,
+  PaymentSucceededSchema,
+  RefundSucceededSchema,
+  type PaymentSucceeded,
+  type RefundSucceeded,
+} from '@stallcall/shared';
+import { z } from 'zod';
 import type { FastifyBaseLogger } from 'fastify';
 import { Connection, ConsumerStatus } from 'rabbitmq-client';
 import { announce, orderStatusChanged, type EventPublisher } from './events.js';
 import type { OrderStore } from './order-store.js';
 
-// order-service's own queue for payment events. Durable and named (unlike
+// order-service's own queue for payment-service's events (payments and
+// refunds). Durable and named (unlike
 // notification-service's throwaway queues), so events published while
 // order-service is down or restarting wait here until it is back. If several
 // copies of order-service run, they share it and each event goes to one.
@@ -13,7 +21,7 @@ export const PAYMENTS_QUEUE = 'order-service.payments';
 type Log = Pick<FastifyBaseLogger, 'info' | 'warn' | 'error'>;
 
 export interface PaymentHandlerDeps {
-  store: Pick<OrderStore, 'markCheckoutPaid'>;
+  store: Pick<OrderStore, 'markCheckoutPaid' | 'markRefunded'>;
   events: EventPublisher;
   log: Log;
   // The outbox relay: told when a refund request was just saved, so it goes
@@ -24,21 +32,59 @@ export interface PaymentHandlerDeps {
   retryDelayMs?: number;
 }
 
-// Handles one PaymentSucceeded message: the checkout is paid, so its orders go
-// to the stalls. The answer tells RabbitMQ what to do with the message.
-// (PaymentFailed needs nothing here: the orders stay unpaid and the customer
-// can try again, so order-service doesn't listen for it.)
+// The payment-service events order-service acts on.
+const MessageSchema = z.discriminatedUnion('type', [PaymentSucceededSchema, RefundSucceededSchema]);
+
+// Handles one message from payment-service. The answer tells RabbitMQ what to
+// do with it. (PaymentFailed needs nothing here: the orders stay unpaid and
+// the customer can try again, so order-service doesn't listen for it.)
 export async function handlePaymentMessage(
   body: unknown,
-  { store, events, log, outbox, retryDelayMs = 1_000 }: PaymentHandlerDeps,
+  deps: PaymentHandlerDeps,
 ): Promise<ConsumerStatus> {
-  const parsed = PaymentSucceededSchema.safeParse(body);
+  const parsed = MessageSchema.safeParse(body);
   if (!parsed.success) {
     // Retrying would fail the same way forever.
-    log.warn({ issues: parsed.error.issues }, 'Dropped an invalid PaymentSucceeded message');
+    deps.log.warn({ issues: parsed.error.issues }, 'Dropped an invalid payment-service message');
     return ConsumerStatus.DROP;
   }
-  const { checkoutId, paymentId, eventId } = parsed.data;
+  return parsed.data.type === 'RefundSucceeded'
+    ? handleRefunded(parsed.data, deps)
+    : handlePaid(parsed.data, deps);
+}
+
+// A database failure: put the message back and try again, after a pause so
+// an outage doesn't turn into a tight retry loop.
+async function retryLater(retryDelayMs: number) {
+  await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
+  return ConsumerStatus.REQUEUE;
+}
+
+// RefundSucceeded: the order's money is back with the customer.
+async function handleRefunded(
+  { orderId, eventId, amountCents }: RefundSucceeded,
+  { store, log, retryDelayMs = 1_000 }: PaymentHandlerDeps,
+): Promise<ConsumerStatus> {
+  try {
+    if (await store.markRefunded(orderId)) {
+      log.info({ eventId, orderId, amountCents }, 'Order refunded');
+    } else {
+      // Already recorded (delivered twice), or not an order awaiting a refund.
+      log.info({ eventId, orderId }, 'Refund needed no changes');
+    }
+    return ConsumerStatus.ACK;
+  } catch (err) {
+    log.error({ err, eventId, orderId }, 'Could not record a refund; will retry');
+    return retryLater(retryDelayMs);
+  }
+}
+
+// PaymentSucceeded: the checkout is paid, so its orders go to the stalls.
+async function handlePaid(
+  paid: PaymentSucceeded,
+  { store, events, log, outbox, retryDelayMs = 1_000 }: PaymentHandlerDeps,
+): Promise<ConsumerStatus> {
+  const { checkoutId, paymentId, eventId } = paid;
 
   let result;
   try {
@@ -46,8 +92,7 @@ export async function handlePaymentMessage(
   } catch (err) {
     // e.g. the database is restarting: put the message back and try again.
     log.error({ err, eventId, checkoutId }, 'Could not record a payment; will retry');
-    await new Promise((resolve) => setTimeout(resolve, retryDelayMs));
-    return ConsumerStatus.REQUEUE;
+    return retryLater(retryDelayMs);
   }
 
   // Orders the payment arrived too late for: their refunds are in the outbox.
@@ -89,7 +134,7 @@ export interface PaymentConsumer {
   close(): Promise<void>;
 }
 
-// Listens for PaymentSucceeded on PAYMENTS_QUEUE. Connects in the background
+// Listens for PaymentSucceeded and RefundSucceeded on PAYMENTS_QUEUE. Connects in the background
 // and reconnects on its own, so the service starts while RabbitMQ is down.
 // `queue` is only changed by tests, so they don't take a running server's
 // messages.
@@ -110,7 +155,10 @@ export function createPaymentConsumer(
       // Handle a few at a time; the rest wait in the queue.
       qos: { prefetchCount: 10 },
       exchanges: [{ exchange: EVENTS_EXCHANGE, type: 'topic', durable: true }],
-      queueBindings: [{ exchange: EVENTS_EXCHANGE, routingKey: 'PaymentSucceeded' }],
+      queueBindings: [
+        { exchange: EVENTS_EXCHANGE, routingKey: 'PaymentSucceeded' },
+        { exchange: EVENTS_EXCHANGE, routingKey: 'RefundSucceeded' },
+      ],
     },
     // Acknowledged only after the change is saved: if order-service stops
     // mid-way, RabbitMQ hands the message out again.

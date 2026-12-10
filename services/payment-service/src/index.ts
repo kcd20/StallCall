@@ -6,11 +6,13 @@ import {
   createOutboxRelay,
   DEFAULT_RETENTION_DAYS,
 } from '@stallcall/shared/outbox';
-import { createRabbitPublisher, PaymentEventSchema } from './events.js';
+import { createRabbitPublisher, PaymentServiceEventSchema } from './events.js';
 import { createOrderClient } from './order-client.js';
 import { createOutboxTable } from './outbox.js';
 import { createPrismaPaymentStore } from './payment-store.js';
 import { getPaymentProvider } from './providers/index.js';
+import { createRefundConsumer } from './refund-consumer.js';
+import { createPrismaRefundStore } from './refund-store.js';
 
 const env = z
   .object({
@@ -55,9 +57,16 @@ const app = buildApp(
 const outboxTable = createOutboxTable(db);
 const relay = createOutboxRelay({
   table: outboxTable,
-  schema: PaymentEventSchema,
+  schema: PaymentServiceEventSchema,
   events,
   log: app.log.child({ component: 'outbox-relay' }),
+});
+// Refunds cancelled orders when order-service asks.
+const refunds = createRefundConsumer(env.RABBITMQ_URL, {
+  refunds: createPrismaRefundStore(db),
+  provider,
+  outbox: { nudge: () => relay.nudge() },
+  log: app.log.child({ component: 'refund-consumer' }),
 });
 // Deletes sent events once they're old, so the outbox doesn't grow forever.
 const cleanup = createOutboxCleanup({
@@ -66,8 +75,10 @@ const cleanup = createOutboxCleanup({
   retentionDays: env.OUTBOX_RETENTION_DAYS,
 });
 
-// On shutdown: finish the round in progress, then close the connections.
+// On shutdown: stop taking refund requests (an unfinished one goes back to
+// the queue), finish the outbox round in progress, then close the connections.
 app.addHook('onClose', async () => {
+  await refunds.close();
   await relay.stop();
   await cleanup.stop();
   await events.close();

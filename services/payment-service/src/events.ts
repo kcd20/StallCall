@@ -2,8 +2,10 @@ import {
   EVENTS_EXCHANGE,
   PaymentFailedSchema,
   PaymentSucceededSchema,
+  RefundSucceededSchema,
   type PaymentFailed,
   type PaymentSucceeded,
+  type RefundSucceeded,
 } from '@stallcall/shared';
 import { Connection } from 'rabbitmq-client';
 import { z } from 'zod';
@@ -15,6 +17,14 @@ export type PaymentEvent = PaymentSucceeded | PaymentFailed;
 export const PaymentEventSchema = z.discriminatedUnion('type', [
   PaymentSucceededSchema,
   PaymentFailedSchema,
+]);
+
+// Everything payment-service publishes: payment results and refunds.
+export type PaymentServiceEvent = PaymentEvent | RefundSucceeded;
+export const PaymentServiceEventSchema = z.discriminatedUnion('type', [
+  PaymentSucceededSchema,
+  PaymentFailedSchema,
+  RefundSucceededSchema,
 ]);
 
 // The event announcing a finished payment, checked against the shared
@@ -46,7 +56,7 @@ export function paymentEvent(payment: Payment): PaymentEvent {
 // Sends events to other services. The outbox relay depends on this interface,
 // so tests can pass a fake that records (or refuses) what is published.
 export interface EventPublisher {
-  publish(event: PaymentEvent): Promise<void>;
+  publish(event: PaymentServiceEvent): Promise<void>;
 }
 
 export interface RabbitPublisher extends EventPublisher {
@@ -81,7 +91,7 @@ export function createRabbitPublisher(
   return {
     async publish(event) {
       // Check our own output against the shared contract before sending it.
-      const body = PaymentEventSchema.parse(event);
+      const body = PaymentServiceEventSchema.parse(event);
       await publisher.send(
         // durable: RabbitMQ writes the message to disk, so it survives a restart.
         { exchange: EVENTS_EXCHANGE, routingKey: body.type, durable: true },

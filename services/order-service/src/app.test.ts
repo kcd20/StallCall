@@ -72,6 +72,7 @@ function fakeStore(): OrderStore {
     // The routes never call these (the payment consumer and the expiry job
     // do), so the fake keeps them simple.
     markCheckoutPaid: async () => ({ outcome: 'not-found' }),
+    markRefunded: async () => false,
     expireCheckouts: async () => [],
   };
 }

@@ -51,6 +51,9 @@ export interface OrderStore {
   // RECEIVED, unless the checkout has expired. Any of its orders that were
   // cancelled before the payment arrived get a refund requested.
   markCheckoutPaid(checkoutId: string): Promise<MarkPaidResult>;
+  // payment-service refunded the order: its refund goes from PENDING to
+  // REFUNDED. false when it wasn't PENDING (unknown order, or already done).
+  markRefunded(orderId: string): Promise<boolean>;
   // Nobody paid in time: for checkouts whose deadline passed before `cutoff`,
   // cancels their unpaid orders and marks them expired. Returns the cancelled
   // orders. Handles at most `limit` checkouts per call.
@@ -265,6 +268,14 @@ export function createPrismaOrderStore(db: Db): OrderStore {
         );
         return { outcome: 'paid' as const, moved: rows.map(toApi), refunded };
       });
+    },
+
+    async markRefunded(orderId) {
+      const { count } = await db.order.updateMany({
+        where: { id: orderId, refundStatus: 'PENDING' },
+        data: { refundStatus: 'REFUNDED', refundedAt: new Date() },
+      });
+      return count === 1;
     },
 
     async expireCheckouts(cutoff, limit = 100) {

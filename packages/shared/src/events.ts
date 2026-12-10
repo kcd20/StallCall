@@ -67,10 +67,25 @@ export const RefundRequestedSchema = BaseEventSchema.extend({
 });
 export type RefundRequested = z.infer<typeof RefundRequestedSchema>;
 
+// payment-service has refunded one order's money: order-service marks the
+// order refunded, and the customer sees it.
+export const RefundSucceededSchema = BaseEventSchema.extend({
+  type: z.literal('RefundSucceeded'),
+  refundId: z.string().min(1),
+  orderId: z.string().min(1),
+  checkoutId: z.string().min(1),
+  // The payment the money came back from.
+  paymentId: z.string().min(1),
+  amountCents: z.number().int().positive(),
+  currency: z.literal('SGD'),
+});
+export type RefundSucceeded = z.infer<typeof RefundSucceededSchema>;
+
 export const StallCallEventSchema = z.discriminatedUnion('type', [
   OrderStatusChangedSchema,
   PaymentSucceededSchema,
   PaymentFailedSchema,
   RefundRequestedSchema,
+  RefundSucceededSchema,
 ]);
 export type StallCallEvent = z.infer<typeof StallCallEventSchema>;

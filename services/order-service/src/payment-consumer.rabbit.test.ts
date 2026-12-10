@@ -66,7 +66,7 @@ describe.skipIf(!url)('payment consumer (real broker)', () => {
     consumer = createPaymentConsumer(
       url!,
       {
-        store: { markCheckoutPaid },
+        store: { markCheckoutPaid, markRefunded: async () => false },
         events: { publish: async () => {} },
         log: quietLog,
         retryDelayMs: 0,

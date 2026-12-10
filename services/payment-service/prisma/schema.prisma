@@ -19,6 +19,14 @@ enum PaymentStatus {
   @@schema("payments")
 }
 
+enum RefundStatus {
+  PENDING // recorded; the provider hasn't confirmed it yet
+  SUCCEEDED
+  FAILED // couldn't be done; needs someone to look at it
+
+  @@schema("payments")
+}
+
 // One attempt to pay for a checkout. A checkout can have several failed
 // attempts, but at most one that is pending or succeeded (a hand-written
 // index in the init migration enforces that).
@@ -44,9 +52,36 @@ model Payment {
   expiresAt         DateTime      @map("expires_at") @db.Timestamptz(3)
   createdAt         DateTime      @default(now()) @map("created_at") @db.Timestamptz(3)
   updatedAt         DateTime      @updatedAt @map("updated_at") @db.Timestamptz(3)
+  refunds           Refund[]
 
   @@index([checkoutId])
   @@map("payments")
+  @@schema("payments")
+}
+
+// Money going back for one cancelled order (order-service's RefundRequested).
+// A payment covers a whole checkout, so it can have several refunds, one per
+// cancelled order; together they never exceed what was paid.
+model Refund {
+  id               String       @id @default(uuid()) @db.Uuid
+  paymentId        String       @map("payment_id") @db.Uuid
+  payment          Payment      @relation(fields: [paymentId], references: [id], onDelete: Restrict)
+  // The order in order-service (no foreign key: another service's schema).
+  // Unique: an order is refunded at most once, however often it's asked for.
+  orderId          String       @unique @map("order_id")
+  // The order's total. SGD, integer cents.
+  amountCents      Int          @map("amount_cents")
+  currency         String       @default("SGD")
+  status           RefundStatus @default(PENDING)
+  // Why, from the request, e.g. "Cancelled by the stall".
+  reason           String
+  // The provider's own id for the refund, once it has made it.
+  providerRefundId String?      @unique @map("provider_refund_id")
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(3)
+  updatedAt        DateTime     @updatedAt @map("updated_at") @db.Timestamptz(3)
+
+  @@index([paymentId])
+  @@map("refunds")
   @@schema("payments")
 }
 

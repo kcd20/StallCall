@@ -13,8 +13,10 @@ export function createTestDb(): Db {
   return createDb(url);
 }
 
-// Deletes every row this service owns (payments and unsent events),
+// Deletes every row this service owns (refunds, payments and unsent events),
 // so each test starts from an empty database.
 export async function emptyTables(db: Db): Promise<void> {
-  await db.$executeRawUnsafe('TRUNCATE payments.payments, payments.outbox_events');
+  await db.$executeRawUnsafe(
+    'TRUNCATE payments.refunds, payments.payments, payments.outbox_events',
+  );
 }

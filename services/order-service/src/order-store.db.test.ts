@@ -369,6 +369,22 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
       ]);
     });
 
+    it('marks a requested refund done, once', async () => {
+      const paid = await checkout();
+      await pay(paid.id);
+      const order = paid.orders[0]!;
+      await store.updateStatus(order.id, 'RECEIVED', 'CANCELLED');
+
+      expect(await store.markRefunded(order.id)).toBe(true);
+      const row = await db.order.findUnique({ where: { id: order.id } });
+      expect(row?.refundStatus).toBe('REFUNDED');
+      expect(row?.refundedAt).toBeInstanceOf(Date);
+      // Again (delivered twice), or for an order with no refund owed: nothing.
+      expect(await store.markRefunded(order.id)).toBe(false);
+      expect(await store.markRefunded(paid.orders[1]!.id)).toBe(false);
+      expect(await refundOf(paid.orders[1]!.id)).toBeNull();
+    });
+
     it('does not request a second refund when the payment event comes again', async () => {
       const paid = await checkout();
       await pay(paid.id);
