@@ -13,6 +13,7 @@ function makeStall(overrides: Partial<Stall>): Stall {
     cuisine: 'Chicken Rice',
     isOpen: true,
     avgPrepMinutes: 5,
+    imageUrl: null,
     ...overrides,
   };
 }
@@ -35,6 +36,28 @@ describe('StallList', () => {
     await screen.findByRole('article');
 
     expect(fetch.mock.calls[0]?.[0]).toBe(STALLS_URL);
+  });
+
+  it("shows each stall's photo, loading menu-service's own through the proxy", async () => {
+    mockFetch({
+      [STALLS_URL]: () =>
+        jsonResponse({
+          stalls: [
+            makeStall({ name: 'Ah Kow', imageUrl: '/images/stalls/ah-kow.jpg' }),
+            makeStall({ name: 'Katong', imageUrl: 'https://cdn.example.com/katong.jpg' }),
+            makeStall({ name: 'Kopi Kaki', imageUrl: null }),
+          ],
+        }),
+    });
+
+    renderApp('/');
+
+    const photo = (name: string) =>
+      screen.getByRole('article', { name }).querySelector('img')?.getAttribute('src');
+    await screen.findByRole('article', { name: 'Ah Kow' });
+    expect(photo('Ah Kow')).toBe('/api/menu/images/stalls/ah-kow.jpg');
+    expect(photo('Katong')).toBe('https://cdn.example.com/katong.jpg');
+    expect(photo('Kopi Kaki')).toBeUndefined();
   });
 
   it('shows each stall with its number, cuisine and typical wait', async () => {

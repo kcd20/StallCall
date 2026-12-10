@@ -96,13 +96,14 @@
   gap: 14px;
   border-radius: 22px;
   background: var(--color-card);
-  border: 1px solid var(--color-line);
+  border: var(--border-bold);
+  box-shadow: var(--shadow-hard);
 }
 
-/* New orders shout a little, so nobody misses one. */
+/* New orders shout a little, so nobody misses one: a jade outline and shadow. */
 .card[data-new='true'] {
   border: 3px solid var(--color-accent);
-  box-shadow: 0 14px 30px -10px oklch(0.57 0.19 32 / 0.5);
+  box-shadow: 5px 5px 0 var(--color-accent);
 }
 
 .cardTop {
@@ -168,7 +169,7 @@
 
 .age[data-late='true'] .ageValue,
 .age[data-late='true'] .ageLabel {
-  color: var(--color-accent-ink);
+  color: var(--color-danger-ink);
 }
 
 .items {

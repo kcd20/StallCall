@@ -11,6 +11,7 @@ const chickenRice: StallDetail = {
   cuisine: 'Chicken Rice',
   isOpen: true,
   avgPrepMinutes: 5,
+  imageUrl: null,
   dishes: [
     {
       id: '6f1c2a4e-0000-4000-8000-0000000000a1',
@@ -31,6 +32,7 @@ const laksa: StallDetail = {
   cuisine: 'Laksa',
   isOpen: false,
   avgPrepMinutes: 7,
+  imageUrl: null,
   dishes: [],
 };
 

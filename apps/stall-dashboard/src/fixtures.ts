@@ -13,6 +13,7 @@ export function makeStall(overrides: Partial<Stall> = {}): Stall {
     cuisine: 'Chicken Rice',
     isOpen: true,
     avgPrepMinutes: 5,
+    imageUrl: null,
     ...overrides,
   };
 }

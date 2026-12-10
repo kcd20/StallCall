@@ -164,15 +164,20 @@ function StallOrderCard({ order, stall }: { order: Order; stall: Stall | undefin
   const name = stall?.name ?? 'Stall';
 
   return (
+    // A ticket stub, as in the design: the number to listen for on top, then a
+    // dashed tear line, then what's in the order.
     <article className={styles.card} data-status={order.status} aria-label={name}>
-      <div className={styles.cardTop}>
-        <h2>{name}</h2>
-        <StatusPill status={order.status} />
+      <div className={styles.stub}>
+        <div className={styles.cardTop}>
+          <span className={styles.kicker}>Your number</span>
+          <StatusPill status={order.status} />
+        </div>
+        <p className={styles.number}>{order.orderNumber}</p>
+        <h2>
+          {name}
+          {stall && <span className={styles.meta}> · {stall.stallNumber}</span>}
+        </h2>
       </div>
-      <p className={styles.meta}>
-        Order <b>{order.orderNumber}</b>
-        {stall && ` · ${stall.stallNumber}`}
-      </p>
 
       {order.status === 'READY' && (
         <p className={styles.ready}>Ready! Collect at {stall?.stallNumber ?? 'the stall'}</p>

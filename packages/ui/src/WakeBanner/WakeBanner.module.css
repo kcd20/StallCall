@@ -20,7 +20,7 @@
 }
 
 .banner[data-state='failed'] {
-  background: var(--color-accent-ink);
+  background: var(--color-danger-ink);
 }
 
 .spinner {

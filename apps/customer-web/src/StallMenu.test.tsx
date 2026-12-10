@@ -208,6 +208,26 @@ describe('StallMenu', () => {
     expect(picture('Kopi')).toBeUndefined();
   });
 
+  it("uses the stall's photo as the cover, or else its first dish picture", async () => {
+    // The cover is the only picture outside a dish's card.
+    const cover = () =>
+      [...document.querySelectorAll('img')]
+        .find((img) => !img.closest('article'))
+        ?.getAttribute('src');
+    const halfChicken = makeDish({ name: 'Half Chicken', imageUrl: '/images/dishes/half.jpg' });
+
+    serveStall(makeStall({ imageUrl: '/images/stalls/ah-kow.jpg', dishes: [halfChicken] }));
+    const first = renderApp(`/stalls/${STALL_ID}`);
+    await screen.findByRole('article', { name: 'Half Chicken' });
+    expect(cover()).toBe('/api/menu/images/stalls/ah-kow.jpg');
+    first.unmount();
+
+    serveStall(makeStall({ imageUrl: null, dishes: [halfChicken] }));
+    renderApp(`/stalls/${STALL_ID}`);
+    await screen.findByRole('article', { name: 'Half Chicken' });
+    expect(cover()).toBe('/api/menu/images/dishes/half.jpg');
+  });
+
   it('keeps the + button usable on a dish with a picture', async () => {
     serveStall(
       makeStall({

@@ -30,6 +30,7 @@ const stallSummaryFields = {
   cuisine: true,
   isOpen: true,
   avgPrepMinutes: true,
+  imageUrl: true,
 } as const;
 
 const dishFields = {

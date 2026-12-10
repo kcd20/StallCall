@@ -8,6 +8,7 @@ const stalls = [
   {
     name: 'Ah Kow Hainanese Chicken Rice',
     stallNumber: '#01-05',
+    imageUrl: '/images/stalls/ah-kow-chicken-rice.jpg',
     cuisine: 'Chicken Rice',
     avgPrepMinutes: 5,
     dishes: [
@@ -40,6 +41,7 @@ const stalls = [
   {
     name: 'Lim Brothers Char Kway Teow',
     stallNumber: '#01-17',
+    imageUrl: '/images/stalls/lim-brothers-char-kway-teow.jpg',
     cuisine: 'Char Kway Teow',
     avgPrepMinutes: 10,
     dishes: [
@@ -66,6 +68,7 @@ const stalls = [
   {
     name: 'Katong Corner Laksa',
     stallNumber: '#01-42',
+    imageUrl: '/images/stalls/katong-corner-laksa.jpg',
     cuisine: 'Laksa',
     avgPrepMinutes: 7,
     dishes: [
@@ -98,6 +101,7 @@ const stalls = [
   {
     name: 'Kopi Kaki Drinks',
     stallNumber: '#01-88',
+    imageUrl: '/images/stalls/kopi-kaki-drinks.jpg',
     cuisine: 'Drinks',
     avgPrepMinutes: 2,
     dishes: [

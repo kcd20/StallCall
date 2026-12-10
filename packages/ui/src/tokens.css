@@ -1,23 +1,29 @@
 /*
  * StallCall design tokens. Every component and app style reads from these.
- * Values come from the "Makan Queue · Screens v1" design (22 Nov 2026).
+ * Values come from the "Makan Queue · Screens v2 · Kopitiam Bold in jade"
+ * design (10 Dec 2026).
  */
 @import '@fontsource-variable/bricolage-grotesque';
 @import '@fontsource-variable/figtree';
 
 :root {
-  /* Surfaces and text: warm off-white base */
-  --color-bg: #f7f3ed;
+  /* Surfaces and text: kopitiam cream base */
+  --color-bg: #fff6e8;
   --color-card: #ffffff;
   --color-sunk: #efe8de;
   --color-line: #e8e1d7;
   --color-ink: #231f1b;
   --color-ink-muted: #6b6258;
 
-  /* Brand accent: chilli red, the only accent colour */
-  --color-accent: oklch(0.57 0.19 32);
-  --color-accent-soft: oklch(0.95 0.035 32);
-  --color-accent-ink: oklch(0.5 0.18 32);
+  /* Brand accent: Peranakan jade, the only brand colour */
+  --color-accent: oklch(0.5 0.09 195);
+  --color-accent-soft: oklch(0.94 0.03 195);
+  --color-accent-ink: oklch(0.42 0.08 195);
+
+  /* Problems only (errors, late orders, sold out, cancelled): red never decorates */
+  --color-danger: oklch(0.55 0.19 28);
+  --color-danger-soft: oklch(0.95 0.035 28);
+  --color-danger-ink: oklch(0.48 0.17 28);
 
   /* Order status colours: fixed everywhere (blue, amber, green) */
   --color-received: oklch(0.55 0.13 250);
@@ -29,10 +35,15 @@
   --color-ready: oklch(0.55 0.13 152);
   --color-ready-soft: oklch(0.94 0.04 152);
   --color-ready-ink: oklch(0.45 0.12 152);
+  --color-ready-hero: oklch(0.5 0.12 152);
 
   /* Type: Bricolage for headings, prices, order numbers; Figtree for the rest */
   --font-display: 'Bricolage Grotesque Variable', system-ui, sans-serif;
   --font-body: 'Figtree Variable', system-ui, sans-serif;
+
+  /* "Kopitiam Bold" cards: an ink outline and a hard offset shadow */
+  --border-bold: 2px solid var(--color-ink);
+  --shadow-hard: 4px 4px 0 var(--color-ink);
 
   /* Shapes */
   --radius-card: 22px;

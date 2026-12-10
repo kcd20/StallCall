@@ -1,13 +1,42 @@
 .picker {
   max-width: 40rem;
   margin: 0 auto;
-  padding: 48px 0;
+  padding: 24px 0 48px;
 }
 
-.picker h1 {
+/* The jade band of the design, as a card with a faint ring. */
+.band {
+  position: relative;
+  overflow: hidden;
+  margin-bottom: 24px;
+  padding: 28px 28px 26px;
+  border-radius: 28px;
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.ring {
+  position: absolute;
+  right: -50px;
+  top: -40px;
+  width: 170px;
+  height: 170px;
+  border: 22px solid rgb(255 255 255 / 0.12);
+  border-radius: 50%;
+}
+
+.band h1 {
+  position: relative;
   margin: 0;
-  font: 800 32px/1.1 var(--font-display);
-  letter-spacing: -0.02em;
+  font: 800 34px/1.02 var(--font-display);
+  letter-spacing: -0.03em;
+}
+
+.band p {
+  position: relative;
+  margin: 10px 0 0;
+  font-weight: 600;
+  opacity: 0.9;
 }
 
 .hint {
@@ -27,7 +56,7 @@
   padding: 0;
   list-style: none;
   display: grid;
-  gap: 12px;
+  gap: 16px;
 }
 
 /* Big, easy targets: tablets get tapped with busy hands. */
@@ -41,8 +70,12 @@
   justify-content: center;
   gap: 4px;
   background: var(--color-card);
-  border: 1px solid var(--color-line);
+  border: var(--border-bold);
   border-radius: 22px;
+  box-shadow: var(--shadow-hard);
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
   color: inherit;
   font: inherit;
   text-align: left;
@@ -50,7 +83,19 @@
 }
 
 .stall:hover {
-  border-color: var(--color-ink-muted);
+  transform: translate(1px, 1px);
+  box-shadow: 3px 3px 0 var(--color-ink);
+}
+
+.stall:active {
+  transform: translate(4px, 4px);
+  box-shadow: none;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .stall {
+    transition: none;
+  }
 }
 
 .stall:focus-visible {

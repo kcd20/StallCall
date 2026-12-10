@@ -134,6 +134,7 @@ classDiagram
       +String cuisine
       +Boolean isOpen
       +Int avgPrepMinutes
+      +String imageUrl
     }
     class Dish {
       +UUID id

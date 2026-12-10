@@ -47,6 +47,7 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
         // Defaults from the database
         isOpen: true,
         avgPrepMinutes: 10,
+        imageUrl: null,
       });
     });
   });

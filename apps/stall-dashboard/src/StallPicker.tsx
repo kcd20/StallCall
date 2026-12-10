@@ -37,8 +37,11 @@ export function StallPicker() {
 
   return (
     <section className={styles.picker} aria-labelledby="picker-title">
-      <h1 id="picker-title">Which stall is this tablet for?</h1>
-      <p className={styles.hint}>This tablet will remember it. You can switch later.</p>
+      <header className={styles.band}>
+        <span className={styles.ring} aria-hidden="true" />
+        <h1 id="picker-title">Which stall is this tablet for?</h1>
+        <p>This tablet will remember it. You can switch later.</p>
+      </header>
 
       {stalls.data.length === 0 ? (
         <p className={styles.hint}>No stalls yet. Add one in menu-service first.</p>

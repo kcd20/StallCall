@@ -131,15 +131,22 @@ function Tracker({ order, stall, expired, offline, updatedAt }: TrackerProps) {
         )}
       </header>
 
-      <section className={styles.card} data-offline={offline} aria-label="Order status">
-        <div className={styles.cardTop}>
-          {/* Read out each time the status changes. */}
-          <span aria-live="polite">
-            <StatusPill status={order.status} />
-          </span>
-          <span className={styles.orderNumber}>
-            Order <b>{order.orderNumber}</b>
-          </span>
+      {/* A ticket stub, as in the design; a big green "Ready!" card once it's ready. */}
+      <section
+        className={`${styles.card} ${styles.status}`}
+        data-status={expired ? 'EXPIRED' : order.status}
+        data-offline={offline}
+        aria-label="Order status"
+      >
+        <div className={styles.stub}>
+          <div className={styles.cardTop}>
+            <span className={styles.kicker}>Your number</span>
+            {/* Read out each time the status changes. */}
+            <span aria-live="polite">
+              <StatusPill status={order.status} />
+            </span>
+          </div>
+          <b className={styles.number}>{order.orderNumber}</b>
         </div>
         <span className={styles.eyebrow}>{headline.eyebrow}</span>
         <span className={styles.big}>{headline.big}</span>

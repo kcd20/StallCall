@@ -1,4 +1,4 @@
-/* One checkout's orders, one card per stall. */
+/* One checkout's orders, one ticket per stall (screens C5a–c of the design). */
 
 .page {
   display: flex;
@@ -44,8 +44,10 @@
   flex-direction: column;
   gap: 12px;
   padding: 16px 20px;
-  border-radius: 24px;
-  background: var(--color-accent-soft);
+  border: var(--border-bold);
+  border-radius: var(--radius-card);
+  background: var(--color-card);
+  box-shadow: var(--shadow-hard);
 }
 
 .unpaid p {
@@ -93,20 +95,59 @@
 .card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
+  gap: 10px;
   padding: 18px 20px;
   background: var(--color-card);
-  border: 1px solid var(--color-line);
-  border-radius: 24px;
+  border: var(--border-bold);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-hard);
 }
 
 .card[data-status='READY'] {
-  border: 2px solid var(--color-ready);
+  border-color: var(--color-ready);
+  box-shadow: 4px 4px 0 var(--color-ready);
 }
 
 .card[data-status='COLLECTED'],
 .card[data-status='CANCELLED'] {
   opacity: 0.6;
+}
+
+/* The top of the ticket, above a dashed tear line with a notch at each end. */
+.stub {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin: 0 -20px 4px;
+  padding: 0 20px 16px;
+  border-bottom: 2px dashed var(--color-line);
+}
+
+.stub::before,
+.stub::after {
+  content: '';
+  position: absolute;
+  bottom: -12px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--color-bg);
+}
+
+.stub::before {
+  left: -13px;
+  border-right: var(--border-bold);
+}
+
+.stub::after {
+  right: -13px;
+  border-left: var(--border-bold);
+}
+
+.card[data-status='READY'] .stub::before,
+.card[data-status='READY'] .stub::after {
+  border-color: var(--color-ready);
 }
 
 .cardTop {
@@ -116,21 +157,28 @@
   gap: 10px;
 }
 
-.cardTop h2 {
-  margin: 0;
-  font: 700 17px/1.2 var(--font-body);
-}
-
-.meta {
-  margin: 0;
-  font-weight: 600;
+.kicker {
+  font-weight: 800;
   font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--color-ink-muted);
 }
 
-.meta b {
-  font: 800 18px var(--font-display);
-  color: var(--color-ink);
+.number {
+  margin: 0;
+  font: 800 64px/0.95 var(--font-display);
+  letter-spacing: -0.05em;
+}
+
+.stub h2 {
+  margin: 6px 0 0;
+  font: 700 16px/1.25 var(--font-body);
+}
+
+.meta {
+  font-weight: 600;
+  color: var(--color-ink-muted);
 }
 
 .ready {

@@ -93,19 +93,20 @@ function postJson<T>(url: string, body: unknown): Promise<T> {
 
 export async function fetchStalls(): Promise<Stall[]> {
   const body = await requestJson<{ stalls: Stall[] }>(`${MENU_API}/stalls`);
-  return body.stalls;
+  return body.stalls.map((stall) => ({ ...stall, imageUrl: resolveImageUrl(stall.imageUrl) }));
 }
 
 export async function fetchStall(id: string): Promise<StallDetail> {
   const stall = await requestJson<StallDetail>(`${MENU_API}/stalls/${encodeURIComponent(id)}`);
   return {
     ...stall,
+    imageUrl: resolveImageUrl(stall.imageUrl),
     dishes: stall.dishes.map((dish) => ({ ...dish, imageUrl: resolveImageUrl(dish.imageUrl) })),
   };
 }
 
 // menu-service gives either a full URL or a path on itself
-// ("/images/dishes/laksa.svg"); paths are fetched through MENU_API.
+// ("/images/stalls/katong-corner-laksa.jpg"); paths are fetched through MENU_API.
 function resolveImageUrl(imageUrl: string | null): string | null {
   return imageUrl?.startsWith('/') ? `${MENU_API}${imageUrl}` : imageUrl;
 }

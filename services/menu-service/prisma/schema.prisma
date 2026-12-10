@@ -19,6 +19,9 @@ model Stall {
   cuisine        String
   isOpen         Boolean @default(true) @map("is_open")
   avgPrepMinutes Int     @default(10) @map("avg_prep_minutes")
+  // A photo of the stall front: a full URL, or a path on this service such as
+  // /images/stalls/ah-kow-chicken-rice.jpg.
+  imageUrl       String? @map("image_url")
   dishes         Dish[]
 
   @@unique([hawkerCentre, stallNumber])

@@ -38,30 +38,87 @@
   flex-direction: column;
   gap: 6px;
   background: var(--color-card);
-  border: 1px solid var(--color-line);
+  border: var(--border-bold);
   border-radius: 28px;
+  box-shadow: var(--shadow-hard);
 }
 
 .card[data-offline='true'] {
   opacity: 0.85;
 }
 
+/* The top of the ticket: the number to listen for, above a dashed tear line
+   with a notch at each end. */
+.stub {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  margin: 0 -22px 14px;
+  padding: 0 22px 18px;
+  border-bottom: 2px dashed var(--color-line);
+}
+
+.stub::before,
+.stub::after {
+  content: '';
+  position: absolute;
+  bottom: -12px;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background: var(--color-bg);
+}
+
+.stub::before {
+  left: -13px;
+  border-right: var(--border-bold);
+}
+
+.stub::after {
+  right: -13px;
+  border-left: var(--border-bold);
+}
+
 .cardTop {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 14px;
 }
 
-.orderNumber {
-  font-weight: 600;
+.kicker {
+  font-weight: 800;
   font-size: 13px;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
   color: var(--color-ink-muted);
 }
 
-.orderNumber b {
-  font: 800 22px var(--font-display);
-  color: var(--color-ink);
+.number {
+  font: 800 76px/0.95 var(--font-display);
+  letter-spacing: -0.05em;
+}
+
+/* Ready: the whole card turns green, as on the design's celebration screen. */
+.status[data-status='READY'] {
+  background: var(--color-ready-hero);
+  color: #fff;
+}
+
+.status[data-status='READY'] .stub {
+  border-bottom-color: rgb(255 255 255 / 0.35);
+}
+
+.status[data-status='READY'] .kicker,
+.status[data-status='READY'] .eyebrow,
+.status[data-status='READY'] .sub {
+  color: rgb(255 255 255 / 0.85);
+}
+
+/* Cancelled or not paid in time: a problem, so red. */
+.status[data-status='CANCELLED'] .big,
+.status[data-status='EXPIRED'] .big {
+  color: var(--color-danger-ink);
 }
 
 .eyebrow {

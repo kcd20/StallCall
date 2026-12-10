@@ -12,6 +12,11 @@ import styles from './StallList.module.css';
 export function StallList() {
   return (
     <>
+      <header className={styles.hero}>
+        <span className={styles.ring} aria-hidden="true" />
+        <p>Order ahead, skip the queue</p>
+        <h1>Where’s lunch today?</h1>
+      </header>
       <RecentOrders />
       <Stalls />
     </>
@@ -61,7 +66,7 @@ function HawkerCentre({ name, stalls }: { name: string; stalls: Stall[] }) {
   return (
     <section className={styles.centre} aria-labelledby={headingId}>
       <header className={styles.header}>
-        <h1 id={headingId}>{name}</h1>
+        <h2 id={headingId}>{name}</h2>
         <p>
           {openCount} of {stalls.length} stalls open
         </p>
@@ -83,8 +88,12 @@ function StallCard({ stall }: { stall: Stall }) {
   return (
     <Link to={`/stalls/${stall.id}`} className={styles.cardLink}>
       <article className={styles.card} data-open={stall.isOpen} aria-label={stall.name}>
+        {stall.imageUrl && (
+          // alt="": the stall's name is the heading right below.
+          <img className={styles.photo} src={stall.imageUrl} alt="" loading="lazy" />
+        )}
         <div className={styles.top}>
-          <h2 className={styles.name}>{stall.name}</h2>
+          <h3 className={styles.name}>{stall.name}</h3>
           {stall.isOpen ? (
             <WaitBadge minutes={stall.avgPrepMinutes} />
           ) : (

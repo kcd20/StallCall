@@ -45,7 +45,7 @@
 }
 
 .cancelled {
-  --pill-soft: var(--color-accent-soft);
-  --pill-ink: var(--color-accent-ink);
-  --pill-dot: var(--color-accent);
+  --pill-soft: var(--color-danger-soft);
+  --pill-ink: var(--color-danger-ink);
+  --pill-dot: var(--color-danger);
 }

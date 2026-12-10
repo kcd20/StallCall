@@ -1,4 +1,38 @@
-/* Stall list, following screens C2 / C2b of the design. */
+/* Stall list, following screens C1, C2 and C2b of the design. */
+
+/* The jade band across the top, with a rounded bottom and a faint ring. */
+.hero {
+  position: relative;
+  overflow: hidden;
+  margin: -20px -20px 22px;
+  padding: 28px 20px 26px;
+  border-radius: 0 0 34px 34px;
+  background: var(--color-accent);
+  color: #fff;
+}
+
+.ring {
+  position: absolute;
+  right: -50px;
+  top: -30px;
+  width: 170px;
+  height: 170px;
+  border: 22px solid rgb(255 255 255 / 0.12);
+  border-radius: 50%;
+}
+
+.hero p {
+  position: relative;
+  margin: 0 0 6px;
+  font: 700 15px var(--font-body);
+}
+
+.hero h1 {
+  position: relative;
+  margin: 0;
+  font: 800 40px/0.98 var(--font-display);
+  letter-spacing: -0.035em;
+}
 
 .centre + .centre {
   margin-top: 28px;
@@ -11,17 +45,28 @@
   padding: 4px 0 14px;
 }
 
-.header h1 {
+.header h2 {
   margin: 0;
-  font: 800 22px/1.1 var(--font-display);
-  letter-spacing: -0.02em;
+  font: 800 24px/1.1 var(--font-display);
+  letter-spacing: -0.025em;
 }
 
 .header p {
   margin: 0;
-  font-weight: 500;
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  font-weight: 600;
   font-size: 14px;
   color: var(--color-ink-muted);
+}
+
+.header p::before {
+  content: '';
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--color-ready);
 }
 
 .list {
@@ -30,33 +75,56 @@
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
 }
 
 .cardLink {
   display: block;
   color: inherit;
   text-decoration: none;
-  border-radius: 24px;
-}
-
-.cardLink:hover .card {
-  border-color: var(--color-ink-muted);
+  border-radius: var(--radius-card);
 }
 
 .cardLink:focus-visible {
   outline: 3px solid var(--color-accent);
-  outline-offset: 3px;
+  outline-offset: 4px;
 }
 
 .card {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 14px 16px 16px;
+  gap: 10px;
+  padding: 16px 16px 16px 18px;
   background: var(--color-card);
-  border: 1px solid var(--color-line);
-  border-radius: 24px;
+  border: var(--border-bold);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-hard);
+  transition:
+    transform 120ms ease,
+    box-shadow 120ms ease;
+}
+
+/* Pressed into the page, like a sticker. */
+.cardLink:hover .card {
+  transform: translate(1px, 1px);
+  box-shadow: 3px 3px 0 var(--color-ink);
+}
+
+.cardLink:active .card {
+  transform: translate(4px, 4px);
+  box-shadow: 0 0 0 var(--color-ink);
+}
+
+/* The stall's photo across the top of its card, as in screen C2. */
+.photo {
+  display: block;
+  width: calc(100% + 34px);
+  height: 140px;
+  margin: -16px -16px 4px -18px;
+  object-fit: cover;
+  border-bottom: var(--border-bold);
+  border-radius: calc(var(--radius-card) - 2px) calc(var(--radius-card) - 2px) 0 0;
+  background: var(--color-sunk);
 }
 
 .card[data-open='false'] {
@@ -73,7 +141,7 @@
 .name {
   margin: 0;
   flex: 1;
-  font: 700 18px/1.2 var(--font-body);
+  font: 800 19px/1.15 var(--font-body);
 }
 
 .closed {
@@ -93,7 +161,7 @@
   display: flex;
   align-items: center;
   gap: 10px;
-  font-weight: 600;
+  font-weight: 700;
   font-size: 14px;
   color: var(--color-ink-muted);
 }
@@ -109,6 +177,12 @@
   display: inline-flex;
   align-items: center;
   background: var(--color-sunk);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .card {
+    transition: none;
+  }
 }
 
 /* Loading skeleton */

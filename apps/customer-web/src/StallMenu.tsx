@@ -42,10 +42,17 @@ export function StallMenu() {
 }
 
 function Menu({ stall }: { stall: StallDetail }) {
+  // The stall's own photo; failing that, its first dish picture stands in.
+  const cover = stall.imageUrl ?? stall.dishes.find((dish) => dish.imageUrl)?.imageUrl ?? null;
+
   return (
     <>
-      <header className={styles.header}>
+      <div className={styles.cover} data-photo={cover !== null}>
+        {/* alt="": decoration; the stall's name is the heading right below. */}
+        {cover && <img src={cover} alt="" />}
         <BackLink to="/" label="Back to stalls" />
+      </div>
+      <header className={styles.header}>
         <h1 className={styles.name}>{stall.name}</h1>
         <p className={styles.meta}>
           {stall.stallNumber} · {stall.cuisine}
@@ -58,7 +65,10 @@ function Menu({ stall }: { stall: StallDetail }) {
           )}
         </div>
         {!stall.isOpen && (
-          <p className={styles.closedNote}>You can look at the menu, but can’t order right now.</p>
+          <div className={styles.closedCard}>
+            <p className={styles.closedTitle}>Not taking orders</p>
+            <p>You can look at the menu, but can’t order right now.</p>
+          </div>
         )}
       </header>
 
@@ -152,8 +162,8 @@ function LoadingMenu() {
       <p role="status" className={styles.srOnly}>
         Loading menu…
       </p>
+      <div className={styles.cover} aria-hidden="true" />
       <div className={styles.header} aria-hidden="true">
-        <span className={styles.bone} style={{ width: 44, height: 44 }} />
         <span className={styles.bone} style={{ width: '70%', height: 30 }} />
         <span className={styles.bone} style={{ width: '45%', height: 16 }} />
       </div>
