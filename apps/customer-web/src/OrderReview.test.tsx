@@ -7,6 +7,7 @@ import {
   LAKSA_STALL_ID,
   makeCart,
   makeCheckout,
+  makeDish,
   makePayment,
   makeStall,
   STALL_ID,
@@ -275,5 +276,97 @@ describe('OrderReview', () => {
     expect(
       within(laksa).getByRole('link', { name: '+ Add more from Katong Laksa' }),
     ).toHaveAttribute('href', `/stalls/${LAKSA_STALL_ID}`);
+  });
+
+  it('brings prices up to date with the menus and says what changed', async () => {
+    mockFetch({
+      [STALLS_URL]: serveStalls,
+      [`${STALLS_URL}/${STALL_ID}`]: () =>
+        jsonResponse(
+          makeStall({
+            dishes: [
+              makeDish({ id: 'dish-rice', name: 'Steamed Chicken Rice', priceCents: 450 }),
+              makeDish({ id: 'dish-kailan', name: 'Oyster Sauce Kailan', priceCents: 500 }),
+            ],
+          }),
+        ),
+      [`${STALLS_URL}/${LAKSA_STALL_ID}`]: () =>
+        jsonResponse(
+          makeStall({
+            id: LAKSA_STALL_ID,
+            name: 'Katong Laksa',
+            dishes: [makeDish({ id: 'dish-laksa', name: 'Katong Laksa', priceCents: 700 })],
+          }),
+        ),
+    });
+
+    renderApp('/order', { cart: makeCart() });
+
+    expect(
+      await screen.findByText(
+        'Prices have changed since you added this dish: Katong Laksa is now S$7.00 (was S$6.50).',
+      ),
+    ).toBeInTheDocument();
+    expect(stallGroup('Katong Laksa')).toHaveTextContent('S$7.00');
+    expect(placeOrderButton()).toHaveTextContent('S$21.00'); // 14.00 + 7.00
+  });
+
+  it("keeps the cart's prices when a menu can't be fetched", async () => {
+    mockFetch({
+      [STALLS_URL]: serveStalls,
+      [`${STALLS_URL}/${STALL_ID}`]: () => jsonResponse({ message: 'down' }, 500),
+      [`${STALLS_URL}/${LAKSA_STALL_ID}`]: () => jsonResponse({ message: 'down' }, 500),
+    });
+
+    renderApp('/order', { cart: makeCart() });
+
+    await screen.findByRole('region', { name: 'Ah Kow Chicken Rice' });
+    expect(placeOrderButton()).toHaveTextContent('S$20.50');
+    expect(screen.queryByText(/Prices have changed/)).not.toBeInTheDocument();
+  });
+
+  it('marks dishes that are sold out or gone and blocks ordering until they are removed', async () => {
+    mockFetch({
+      [STALLS_URL]: serveStalls,
+      [`${STALLS_URL}/${STALL_ID}`]: () =>
+        jsonResponse(
+          makeStall({
+            // Kailan has been taken off the menu.
+            dishes: [makeDish({ id: 'dish-rice', name: 'Steamed Chicken Rice', priceCents: 450 })],
+          }),
+        ),
+      [`${STALLS_URL}/${LAKSA_STALL_ID}`]: () =>
+        jsonResponse(
+          makeStall({
+            id: LAKSA_STALL_ID,
+            name: 'Katong Laksa',
+            dishes: [
+              makeDish({
+                id: 'dish-laksa',
+                name: 'Katong Laksa',
+                priceCents: 650,
+                isAvailable: false,
+              }),
+            ],
+          }),
+        ),
+    });
+    const user = userEvent.setup();
+    renderApp('/order', { cart: makeCart() });
+
+    expect(await screen.findByRole('alert')).toHaveTextContent(
+      'Katong Laksa and Oyster Sauce Kailan are no longer available. Remove them to order the rest.',
+    );
+    const laksa = screen.getByRole('article', { name: 'Katong Laksa' });
+    expect(laksa).toHaveTextContent('No longer available');
+    expect(within(laksa).getByRole('button', { name: 'One more Katong Laksa' })).toBeDisabled();
+    expect(placeOrderButton()).toBeDisabled();
+
+    await user.click(screen.getByRole('button', { name: 'Remove Katong Laksa' }));
+    await user.click(screen.getByRole('button', { name: 'Remove Oyster Sauce Kailan' }));
+
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+    expect(placeOrderButton()).toBeEnabled();
+    expect(placeOrderButton()).toHaveTextContent('S$9.00');
   });
 });

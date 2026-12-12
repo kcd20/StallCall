@@ -10,6 +10,7 @@ import {
   MAX_STALLS,
   quantityOf,
   totalCents,
+  unavailableItems,
   type Cart,
 } from './cart.ts';
 
@@ -138,5 +139,52 @@ describe('cart', () => {
     expect(itemCount(emptyCart)).toBe(0);
     expect(totalCents(emptyCart.items)).toBe(0);
     expect(quantityOf(emptyCart, 'dish-rice')).toBe(0);
+  });
+
+  describe('reprice', () => {
+    it('takes the name and price each dish has now', () => {
+      const cart = add(add(emptyCart, rice), kailan);
+
+      const repriced = cartReducer(cart, {
+        type: 'reprice',
+        dishes: [{ id: 'dish-rice', name: 'Steamed Chicken Rice', priceCents: 480 }],
+      });
+
+      expect(repriced.items[0]).toMatchObject({
+        dishName: 'Steamed Chicken Rice',
+        unitPriceCents: 480,
+        quantity: 1,
+      });
+      // Not on the menus given: unchanged.
+      expect(repriced.items[1]).toEqual(cart.items[1]);
+    });
+
+    it('returns the same cart when nothing changed', () => {
+      const cart = add(emptyCart, rice);
+
+      const same = cartReducer(cart, {
+        type: 'reprice',
+        dishes: [{ id: 'dish-rice', name: 'Chicken Rice', priceCents: 450 }],
+      });
+
+      expect(same).toBe(cart);
+    });
+  });
+
+  describe('unavailableItems', () => {
+    const cart = add(add(add(emptyCart, rice), kailan), makeDish({ id: 'dish-teh' }), OTHER_STALL);
+
+    it('finds dishes that are sold out or gone from their menu', () => {
+      const menus = [{ id: STALL, dishes: [{ id: 'dish-rice', isAvailable: false }] }];
+
+      expect(unavailableItems(cart, menus).map((item) => item.dishId)).toEqual([
+        'dish-rice', // sold out
+        'dish-kailan', // no longer on the menu
+      ]);
+    });
+
+    it("trusts the cart for stalls whose menu isn't loaded", () => {
+      expect(unavailableItems(cart, [])).toEqual([]);
+    });
   });
 });

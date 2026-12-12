@@ -1,9 +1,24 @@
-import { useMutation, useQuery } from '@tanstack/react-query';
-import { useState, type FormEvent } from 'react';
+import { useMutation, useQueries, useQuery, type UseQueryResult } from '@tanstack/react-query';
+import { useEffect, useState, type FormEvent } from 'react';
 import { Link, useNavigate } from 'react-router';
-import { ApiError, fetchStalls, placeCheckout, type NewCheckout, type Stall } from './api.ts';
+import {
+  ApiError,
+  fetchStall,
+  fetchStalls,
+  placeCheckout,
+  type NewCheckout,
+  type Stall,
+  type StallDetail,
+} from './api.ts';
 import { BackLink } from './BackLink.tsx';
-import { byStall, MAX_QUANTITY, totalCents, type Cart, type CartItem } from './cart/cart.ts';
+import {
+  byStall,
+  MAX_QUANTITY,
+  totalCents,
+  unavailableItems,
+  type Cart,
+  type CartItem,
+} from './cart/cart.ts';
 import { useCart } from './cart/useCart.ts';
 import { formatTime } from './deadline.ts';
 import { rememberCheckout } from './recent-checkouts.ts';
@@ -35,6 +50,36 @@ function ReviewForm({ cart }: { cart: Cart }) {
   const findStall = (id: string) => stalls.data?.find((stall) => stall.id === id);
 
   const groups = byStall(cart);
+
+  // The cart keeps each dish as it was when added, which may be hours ago.
+  // Fetch each stall's menu as it is now (cached menus show at once and are
+  // refetched) and bring the cart's prices up to date, so the total shown is
+  // what the customer will pay. If a menu can't be fetched, the cart stays as
+  // it is; order-service checks and prices the order itself either way.
+  const menus = useQueries({
+    queries: groups.map(({ stallId }) => ({
+      queryKey: ['stall', stallId],
+      queryFn: () => fetchStall(stallId),
+    })),
+    combine: loadedMenus,
+  });
+  useEffect(() => {
+    const dishes = menus.flatMap((menu) => menu.dishes);
+    if (dishes.length > 0) dispatch({ type: 'reprice', dishes });
+  }, [menus, dispatch]);
+  // Removed from the menu or sold out since they were added: order-service
+  // would refuse the order, so say so now.
+  const unavailable = unavailableItems(cart, menus);
+  const unavailableIds = new Set(unavailable.map((item) => item.dishId));
+  // The prices the customer saw on arriving here, to say which ones changed.
+  const [pricesOnArrival] = useState(
+    () => new Map(cart.items.map((item) => [item.dishId, item.unitPriceCents])),
+  );
+  const repriced = cart.items.flatMap((item) => {
+    const was = pricesOnArrival.get(item.dishId);
+    return was !== undefined && was !== item.unitPriceCents ? [{ ...item, was }] : [];
+  });
+
   // Ticks, so a stall's pause ends on screen when it ends.
   const now = useNow(15_000);
   const inOrder = groups
@@ -42,7 +87,7 @@ function ReviewForm({ cart }: { cart: Cart }) {
     .filter((stall): stall is Stall => stall !== undefined);
   const closedStalls = inOrder.filter((stall) => !stall.isOpen);
   const pausedStalls = inOrder.filter((stall) => stallState(stall, now).pausedUntil !== null);
-  const blocked = closedStalls.length + pausedStalls.length > 0;
+  const blocked = closedStalls.length + pausedStalls.length + unavailable.length > 0;
   // The slowest stall (queue included) decides when everything is ready.
   const { waitMinutes } = useQueues();
   const slowestMinutes = Math.max(0, ...inOrder.map((stall) => waitMinutes(stall)));
@@ -93,6 +138,7 @@ function ReviewForm({ cart }: { cart: Cart }) {
           stallId={stallId}
           stall={findStall(stallId)}
           items={items}
+          unavailableIds={unavailableIds}
           now={now}
         />
       ))}
@@ -118,6 +164,12 @@ function ReviewForm({ cart }: { cart: Cart }) {
         </span>
       </div>
 
+      {repriced.length > 0 && (
+        <p className={styles.notice} role="status">
+          {priceChangeMessage(repriced)}
+        </p>
+      )}
+
       <div className={styles.total}>
         <span>Total</span>
         <span className={styles.totalAmount}>{total}</span>
@@ -133,6 +185,11 @@ function ReviewForm({ cart }: { cart: Cart }) {
           {closedStalls.map((stall) => stall.name).join(' and ')}{' '}
           {closedStalls.length === 1 ? 'has' : 'have'} closed. Remove{' '}
           {closedStalls.length === 1 ? 'its' : 'their'} dishes to order the rest.
+        </p>
+      )}
+      {unavailable.length > 0 && (
+        <p className={styles.error} role="alert">
+          {unavailableMessage(unavailable)}
         </p>
       )}
       {pausedStalls.map((stall) => (
@@ -157,11 +214,13 @@ interface StallGroupProps {
   stallId: string;
   stall: Stall | undefined; // still loading, or menu-service is down
   items: CartItem[];
+  // Dishes the stall no longer offers.
+  unavailableIds: ReadonlySet<string>;
   now: number;
 }
 
 // One stall's part of the order: what becomes that stall's own order.
-function StallGroup({ stallId, stall, items, now }: StallGroupProps) {
+function StallGroup({ stallId, stall, items, unavailableIds, now }: StallGroupProps) {
   const name = stall?.name ?? 'Stall';
   // Unknown (still loading): assume it's taking orders.
   const state = stall ? stallState(stall, now) : { takingOrders: true, pausedUntil: null };
@@ -180,7 +239,7 @@ function StallGroup({ stallId, stall, items, now }: StallGroupProps) {
       <ul className={styles.items}>
         {items.map((item) => (
           <li key={item.dishId}>
-            <ItemRow item={item} />
+            <ItemRow item={item} unavailable={unavailableIds.has(item.dishId)} />
           </li>
         ))}
       </ul>
@@ -194,15 +253,16 @@ function StallGroup({ stallId, stall, items, now }: StallGroupProps) {
   );
 }
 
-function ItemRow({ item }: { item: CartItem }) {
+function ItemRow({ item, unavailable }: { item: CartItem; unavailable: boolean }) {
   const { dispatch } = useCart();
 
   return (
-    <article className={styles.item} aria-label={item.dishName}>
+    <article className={styles.item} aria-label={item.dishName} data-unavailable={unavailable}>
       <div className={styles.itemTop}>
         <h3>{item.dishName}</h3>
         <span className={styles.itemPrice}>{formatPrice(item.unitPriceCents * item.quantity)}</span>
       </div>
+      {unavailable && <p className={styles.itemUnavailable}>No longer available</p>}
       <div className={styles.stepper}>
         <button
           type="button"
@@ -215,7 +275,7 @@ function ItemRow({ item }: { item: CartItem }) {
         <button
           type="button"
           onClick={() => dispatch({ type: 'increase', dishId: item.dishId })}
-          disabled={item.quantity >= MAX_QUANTITY}
+          disabled={unavailable || item.quantity >= MAX_QUANTITY}
           aria-label={`One more ${item.dishName}`}
         >
           <span aria-hidden="true">+</span>
@@ -241,6 +301,31 @@ function EmptyOrder() {
       </div>
     </div>
   );
+}
+
+// The stalls' menus fetched so far. Outside the component so its reference
+// is stable: useQueries then only recomputes it when a menu changes.
+function loadedMenus(results: UseQueryResult<StallDetail>[]): StallDetail[] {
+  return results.flatMap((result) => (result.data ? [result.data] : []));
+}
+
+// e.g. "Teh Peng and Otah are no longer available. Remove them to order the rest."
+function unavailableMessage(items: CartItem[]): string {
+  const names = items.map((item) => item.dishName).join(' and ');
+  return items.length === 1
+    ? `${names} is no longer available. Remove it to order the rest.`
+    : `${names} are no longer available. Remove them to order the rest.`;
+}
+
+// e.g. "Prices have changed since you added this dish: Katong Laksa is now
+// S$7.00 (was S$6.50)."
+function priceChangeMessage(repriced: (CartItem & { was: number })[]): string {
+  const changes = repriced.map(
+    (item) =>
+      `${item.dishName} is now ${formatPrice(item.unitPriceCents)} (was ${formatPrice(item.was)})`,
+  );
+  const dishes = repriced.length === 1 ? 'this dish' : 'these dishes';
+  return `Prices have changed since you added ${dishes}: ${changes.join('; ')}.`;
 }
 
 function placeErrorMessage(error: Error): string {
