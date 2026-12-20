@@ -8,6 +8,8 @@ const stalls = [
   {
     name: 'Ah Kow Hainanese Chicken Rice',
     stallNumber: '#01-05',
+    // Its photo on the customers' stall list.
+    photoDish: 'Steamed Chicken Rice',
     cuisine: 'Chicken Rice',
     avgPrepMinutes: 5,
     dishes: [
@@ -42,6 +44,8 @@ const stalls = [
   {
     name: 'Lim Brothers Char Kway Teow',
     stallNumber: '#01-17',
+    // Its photo on the customers' stall list.
+    photoDish: 'Char Kway Teow (Small)',
     cuisine: 'Char Kway Teow',
     avgPrepMinutes: 10,
     dishes: [
@@ -70,6 +74,8 @@ const stalls = [
   {
     name: 'Katong Corner Laksa',
     stallNumber: '#01-42',
+    // Its photo on the customers' stall list.
+    photoDish: 'Laksa',
     cuisine: 'Laksa',
     avgPrepMinutes: 7,
     dishes: [
@@ -104,6 +110,8 @@ const stalls = [
   {
     name: 'Kopi Kaki Drinks',
     stallNumber: '#01-88',
+    // Its photo on the customers' stall list.
+    photoDish: 'Kopi',
     cuisine: 'Drinks',
     avgPrepMinutes: 2,
     dishes: [
@@ -153,14 +161,19 @@ try {
     await tx.dish.deleteMany();
     await tx.stall.deleteMany();
 
-    for (const { dishes, ...stall } of stalls) {
-      await tx.stall.create({
+    for (const { dishes, photoDish, ...stall } of stalls) {
+      const created = await tx.stall.create({
         data: {
           ...stall,
           hawkerCentre: HAWKER_CENTRE,
           // On the menu in the order listed here.
           dishes: { create: dishes.map((dish, position) => ({ ...dish, position })) },
         },
+        select: { id: true, dishes: { select: { id: true, name: true } } },
+      });
+      await tx.stall.update({
+        where: { id: created.id },
+        data: { photoDishId: created.dishes.find((dish) => dish.name === photoDish)?.id ?? null },
       });
     }
   });

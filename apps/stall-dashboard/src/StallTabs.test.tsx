@@ -129,12 +129,18 @@ describe('Menu tab: featured dishes', () => {
     });
     const user = userEvent.setup();
     renderApp(`/stalls/${STALL_ID}/menu`);
-    expect(await screen.findByText(/Featured: 0 of 3/)).toBeInTheDocument();
+    expect(await screen.findByText('0 of 3')).toBeInTheDocument();
+    expect(screen.getByText(/No picks yet/)).toBeInTheDocument();
 
     await user.click(await featureButton('Steamed Chicken Rice'));
 
     expect(bodyOf(fetch, 'PATCH')).toEqual([{ isFeatured: true }]);
-    expect(await screen.findByText(/Featured: 1 of 3/)).toBeInTheDocument();
+    expect(await screen.findByText('1 of 3')).toBeInTheDocument();
+    // It moves up into the stall's picks.
+    const picks = screen.getByRole('list', { name: 'Stall’s picks' });
+    expect(
+      within(picks).getByRole('article', { name: 'Steamed Chicken Rice' }),
+    ).toBeInTheDocument();
     expect(await featureButton('Steamed Chicken Rice')).toHaveAttribute('aria-pressed', 'true');
   });
 
@@ -160,6 +166,77 @@ describe('Menu tab: featured dishes', () => {
     await user.click(await featureButton('Steamed Chicken Rice'));
 
     expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save. Try again.');
+  });
+});
+
+describe('Menu tab: the two lists', () => {
+  it("shows the stall's picks first, then everything else, each numbered from 1", async () => {
+    const kopi = makeDish({ id: 'dish-kopi', name: 'Kopi', isFeatured: true });
+    const teh = makeDish({ id: 'dish-teh', name: 'Teh' });
+    serve(makeStall({ dishes: [teh, kopi, RICE] }));
+    renderApp(`/stalls/${STALL_ID}/menu`);
+
+    const picks = await screen.findByRole('list', { name: 'Stall’s picks' });
+    const rest = screen.getByRole('list', { name: 'Everything else' });
+    const names = (list: HTMLElement) =>
+      within(list)
+        .getAllByRole('article')
+        .map((dish) => dish.ariaLabel);
+    expect(names(picks)).toEqual(['Kopi']);
+    expect(names(rest)).toEqual(['Teh', 'Steamed Chicken Rice']);
+    // Kopi is first and last of its list; Teh first of its own.
+    expect(within(picks).getByRole('button', { name: 'Move Kopi up' })).toBeDisabled();
+    expect(within(picks).getByRole('button', { name: 'Move Kopi down' })).toBeDisabled();
+    expect(within(rest).getByRole('button', { name: 'Move Teh up' })).toBeDisabled();
+    expect(within(rest).getByRole('button', { name: 'Move Teh down' })).toBeEnabled();
+  });
+});
+
+describe('Menu tab: the stall photo', () => {
+  const KOPI = makeDish({ id: 'dish-kopi', name: 'Kopi', imageUrl: '/images/dishes/kopi.jpg' });
+  const TEH = makeDish({ id: 'dish-teh', name: 'Teh', imageUrl: '/images/dishes/teh.jpg' });
+  const photoButton = (name: string) =>
+    screen.findByRole('button', { name: `Use ${name} as the stall photo` });
+
+  it('picks one dish as the stall photo, moving it from another', async () => {
+    const fetch = serve(makeStall({ dishes: [KOPI, TEH], photoDishId: 'dish-kopi' }), {
+      [`PUT /api/menu/stalls/${STALL_ID}/photo`]: () =>
+        jsonResponse(makeStall({ photoDishId: 'dish-teh' })),
+    });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/menu`);
+    expect(await screen.findByText(/Stall photo: Kopi\./)).toBeInTheDocument();
+    expect(await photoButton('Kopi')).toHaveAttribute('aria-pressed', 'true');
+
+    await user.click(await photoButton('Teh'));
+
+    expect(bodyOf(fetch, 'PUT')).toEqual([{ dishId: 'dish-teh' }]);
+    expect(await screen.findByText(/Stall photo: Teh\./)).toBeInTheDocument();
+    expect(await photoButton('Teh')).toHaveAttribute('aria-pressed', 'true');
+    expect(await photoButton('Kopi')).toHaveAttribute('aria-pressed', 'false');
+  });
+
+  it('clears the stall photo when its dish is tapped again', async () => {
+    const fetch = serve(makeStall({ dishes: [KOPI], photoDishId: 'dish-kopi' }), {
+      [`PUT /api/menu/stalls/${STALL_ID}/photo`]: () => jsonResponse(makeStall()),
+    });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/menu`);
+
+    await user.click(await photoButton('Kopi'));
+
+    expect(bodyOf(fetch, 'PUT')).toEqual([{ dishId: null }]);
+    expect(await screen.findByText(/No stall photo picked/)).toBeInTheDocument();
+  });
+
+  it('offers no stall photo button for a dish without a photo', async () => {
+    serve(makeStall({ dishes: [KOPI, RICE] }));
+    renderApp(`/stalls/${STALL_ID}/menu`);
+
+    await photoButton('Kopi');
+    expect(
+      screen.queryByRole('button', { name: 'Use Steamed Chicken Rice as the stall photo' }),
+    ).not.toBeInTheDocument();
   });
 });
 

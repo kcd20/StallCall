@@ -93,7 +93,7 @@ function HawkerCentre({ name, stalls }: { name: string; stalls: Stall[] }) {
 }
 
 // The whole card is one link to the stall's menu. Closed stalls link too:
-// their menu can still be browsed. A row: a dish photo, then what the stall is,
+// their menu can still be browsed. A row: the stall's photo, then what it is,
 // what it sells and how long it takes.
 function StallCard({
   stall,
@@ -105,14 +105,13 @@ function StallCard({
   waitMinutes: number;
 }) {
   const { takingOrders, pausedUntil } = stallState(stall, now);
-  const photo = stall.previewDishes.find((dish) => dish.imageUrl)?.imageUrl ?? null;
   return (
     <Link to={`/stalls/${stall.id}`} className={styles.cardLink}>
       <article className={styles.card} data-open={takingOrders} aria-label={stall.name}>
         <div className={styles.thumb} aria-hidden="true">
-          {photo ? (
+          {stall.photoUrl ? (
             // alt="": decoration; the dishes are named in the card.
-            <img src={photo} alt="" loading="lazy" />
+            <img src={stall.photoUrl} alt="" loading="lazy" />
           ) : (
             <span>{stall.name.charAt(0)}</span>
           )}

@@ -100,6 +100,16 @@ export function setDishFeatured(dishId: string, isFeatured: boolean): Promise<Di
   });
 }
 
+// The dish whose photo is the stall's photo on the customers' stall list, or
+// none (null). menu-service answers 400 for a dish without a photo.
+export function setStallPhoto(stallId: string, dishId: string | null): Promise<Stall> {
+  return requestJson<Stall>(`${MENU_API}/stalls/${encodeURIComponent(stallId)}/photo`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ dishId }),
+  });
+}
+
 // One place earlier (up) or later (down) on the menu customers see. Answers
 // with the stall's whole menu in its new order.
 export async function moveDish(dishId: string, direction: 'up' | 'down'): Promise<StallDetail> {

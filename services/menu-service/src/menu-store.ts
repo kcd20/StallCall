@@ -26,8 +26,15 @@ export interface MenuStore {
   updateDish(id: string, changes: UpdateDishBody): Promise<Dish | null>;
   // 'too-many': the stall already features MAX_FEATURED_DISHES other dishes.
   setDishFeatured(id: string, isFeatured: boolean): Promise<Dish | null | 'too-many'>;
-  // Swaps the dish with its neighbour; returns the stall with its menu in the new order.
+  // Swaps the dish with its neighbour in its list (featured, or the rest);
+  // returns the stall with its menu in the new order.
   moveDish(id: string, direction: MoveDishBody['direction']): Promise<StallDetail | null>;
+  // dishId null: no stall photo. 'not-allowed': not one of the stall's dishes,
+  // or it has no photo.
+  setStallPhoto(
+    stallId: string,
+    dishId: string | null,
+  ): Promise<StallSummary | null | 'not-allowed'>;
 }
 
 // Prisma gives a Date; the API sends an ISO 8601 string in UTC.
@@ -55,6 +62,7 @@ const stallSummaryFields = {
   isOpen: true,
   avgPrepMinutes: true,
   pausedUntil: true,
+  photoDishId: true,
 } as const;
 
 const dishFields = {
@@ -116,10 +124,14 @@ export function createPrismaMenuStore(db: Db): MenuStore {
               select: { name: true, imageUrl: true, priceCents: true },
               orderBy: [{ isFeatured: 'desc' }, ...menuOrder],
             },
+            photoDish: { select: { imageUrl: true } },
           },
           orderBy: [{ hawkerCentre: 'asc' }, { stallNumber: 'asc' }],
         })
-      ).map(({ dishes, ...stall }) => ({ ...stallToApi(stall), ...menuPreview(dishes) })),
+      ).map(({ dishes, photoDish, ...stall }) => ({
+        ...stallToApi(stall),
+        ...menuPreview(dishes, photoDish?.imageUrl ?? null),
+      })),
 
     getStall: (id) => findStall(db, id),
 
@@ -163,19 +175,45 @@ export function createPrismaMenuStore(db: Db): MenuStore {
         return tx.dish.update({ where: { id }, data: { isFeatured }, select: dishFields });
       }),
 
+    setStallPhoto: (stallId, dishId) =>
+      db.$transaction(async (tx) => {
+        const stall = await tx.stall.findUnique({ where: { id: stallId }, select: { id: true } });
+        if (!stall) return null;
+        if (dishId !== null) {
+          const dish = await tx.dish.findUnique({
+            where: { id: dishId },
+            select: { stallId: true, imageUrl: true },
+          });
+          if (dish?.stallId !== stallId || !dish.imageUrl) return 'not-allowed' as const;
+        }
+        return stallToApi(
+          await tx.stall.update({
+            where: { id: stallId },
+            data: { photoDishId: dishId },
+            select: stallSummaryFields,
+          }),
+        );
+      }),
+
     moveDish: (id, direction) =>
       db.$transaction(async (tx) => {
         const dish = await tx.dish.findUnique({ where: { id }, select: { stallId: true } });
         if (!dish) return null;
         const menu = await tx.dish.findMany({
           where: { stallId: dish.stallId },
-          select: { id: true, position: true },
+          select: { id: true, position: true, isFeatured: true },
           orderBy: menuOrder,
         });
         const from = menu.findIndex((d) => d.id === id);
-        const to = direction === 'up' ? from - 1 : from + 1;
-        // Already first or last: nothing to do.
-        if (to >= 0 && to < menu.length) {
+        // Customers see featured dishes and the rest as two lists, so a dish
+        // moves past the next one in its own list, not one from the other.
+        const sameList = (d: (typeof menu)[number]) => d.isFeatured === menu[from]!.isFeatured;
+        const to =
+          direction === 'up'
+            ? menu.findLastIndex((d, i) => i < from && sameList(d))
+            : menu.findIndex((d, i) => i > from && sameList(d));
+        // Already first or last in its list: nothing to do.
+        if (to !== -1) {
           [menu[from], menu[to]] = [menu[to]!, menu[from]!];
           // Number the whole menu 0, 1, 2…: also mends positions that clash.
           await Promise.all(

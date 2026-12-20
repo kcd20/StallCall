@@ -33,6 +33,50 @@
   color: var(--color-ink-muted);
 }
 
+/* "Stall's picks", then "Everything else". */
+.list + .list {
+  margin-top: 32px;
+}
+
+.listHeader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 2px 12px;
+  margin-bottom: 14px;
+}
+
+.listHeader h3 {
+  margin: 0;
+  font: 800 22px var(--font-display);
+  letter-spacing: -0.01em;
+}
+
+.listHeader .count {
+  margin: 0;
+  font-weight: 700;
+  font-size: 16px;
+  color: var(--color-preparing-ink);
+}
+
+.listHeader .note {
+  flex: 1 1 100%;
+  margin: 0;
+  font-weight: 600;
+  font-size: 15px;
+  color: var(--color-ink-muted);
+}
+
+.emptyList {
+  margin: 0;
+  padding: 22px;
+  border: 2px dashed var(--color-line);
+  border-radius: var(--radius-card);
+  font-weight: 600;
+  font-size: 16px;
+  color: var(--color-ink-muted);
+}
+
 .dishes {
   margin: 0;
   padding: 0;
@@ -111,7 +155,7 @@
   min-width: 0;
 }
 
-.text h3 {
+.text h4 {
   margin: 0;
   font: 700 18px/1.2 var(--font-body);
 }
@@ -121,9 +165,16 @@
   font: 800 22px var(--font-display);
 }
 
-/* Featured or not: a star pill under the price. */
-.feature {
+/* Featured, and the stall photo: pills under the price. */
+.chips {
   margin-top: 8px;
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.feature,
+.stallPhoto {
   min-height: 40px;
   padding: 0 14px;
   border: 2px solid var(--color-line);
@@ -140,12 +191,27 @@
   color: var(--color-preparing-ink);
 }
 
-.feature:disabled {
+/* The stall photo: jade, like the customer app around it. */
+.stallPhoto[aria-pressed='true'] {
+  border-color: var(--color-accent);
+  background: var(--color-accent-soft);
+  color: var(--color-accent-ink);
+}
+
+/* Its photo gets a jade frame too, to spot it at a glance. */
+.photo[data-stall-photo='true'] {
+  border-color: var(--color-accent);
+  box-shadow: 0 0 0 3px var(--color-accent-soft);
+}
+
+.feature:disabled,
+.stallPhoto:disabled {
   opacity: 0.45;
   cursor: not-allowed;
 }
 
-.feature:focus-visible {
+.feature:focus-visible,
+.stallPhoto:focus-visible {
   outline: 3px solid var(--color-accent);
   outline-offset: 3px;
 }

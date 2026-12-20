@@ -24,6 +24,7 @@ import {
   HealthSchema,
   MAX_FEATURED_DISHES,
   MoveDishBodySchema,
+  SetStallPhotoBodySchema,
   StallDetailSchema,
   StallListSchema,
   StallParamsSchema,
@@ -194,6 +195,31 @@ function routes(store: MenuStore, requireAdmin: AdminCheck): FastifyPluginAsyncZ
       async (request, reply) => {
         const stall = await store.updateStall(request.params.id, request.body);
         if (!stall) return reply.code(404).send(notFound('Stall not found'));
+        return stall;
+      },
+    );
+
+    app.put(
+      '/stalls/:id/photo',
+      {
+        schema: {
+          tags: ['stalls'],
+          summary: "Pick the dish whose photo is the stall's photo on the stall list, or none",
+          params: StallParamsSchema,
+          body: SetStallPhotoBodySchema,
+          response: { 200: StallSummarySchema, 400: ErrorSchema, 404: ErrorSchema },
+        },
+      },
+      async (request, reply) => {
+        const stall = await store.setStallPhoto(request.params.id, request.body.dishId);
+        if (!stall) return reply.code(404).send(notFound('Stall not found'));
+        if (stall === 'not-allowed') {
+          return reply.code(400).send({
+            statusCode: 400,
+            error: 'Bad Request',
+            message: "Pick a dish on this stall's menu that has a photo",
+          });
+        }
         return stall;
       },
     );

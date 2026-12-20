@@ -2,7 +2,7 @@ import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
 import { menuPreview } from './menu-preview.js';
 import type { MenuStore } from './menu-store.js';
-import type { StallDetail } from './schemas.js';
+import type { Dish, StallDetail } from './schemas.js';
 
 const chickenRice: StallDetail = {
   id: '6f1c2a4e-0000-4000-8000-000000000001',
@@ -13,6 +13,7 @@ const chickenRice: StallDetail = {
   isOpen: true,
   avgPrepMinutes: 5,
   pausedUntil: null,
+  photoDishId: null,
   dishes: [
     {
       id: '6f1c2a4e-0000-4000-8000-0000000000a1',
@@ -35,6 +36,7 @@ const laksa: StallDetail = {
   isOpen: false,
   avgPrepMinutes: 7,
   pausedUntil: null,
+  photoDishId: null,
   dishes: [],
 };
 
@@ -57,6 +59,7 @@ function fakeStore(initial: StallDetail[]): MenuStore {
             .filter((dish) => dish.isAvailable)
             // A stable sort: the menu's own order within featured and not.
             .sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured)),
+          stall.dishes.find((dish) => dish.id === stall.photoDishId)?.imageUrl ?? null,
         ),
       })),
     getStall: async (id) => findStall(id) ?? null,
@@ -83,15 +86,26 @@ function fakeStore(initial: StallDetail[]): MenuStore {
       Object.assign(dish, changes);
       return dish;
     },
+    setStallPhoto: async (stallId, dishId) => {
+      const stall = findStall(stallId);
+      if (!stall) return null;
+      const dish = dishId === null ? null : stall.dishes.find((d) => d.id === dishId);
+      if (dish === undefined || (dish && !dish.imageUrl)) return 'not-allowed';
+      stall.photoDishId = dishId;
+      return summary(stall);
+    },
     moveDish: async (id, direction) => {
       const dish = findDish(id);
       if (!dish) return null;
       const stall = stalls.find((s) => s.dishes.includes(dish))!;
       const from = stall.dishes.indexOf(dish);
-      const to = direction === 'up' ? from - 1 : from + 1;
-      if (to >= 0 && to < stall.dishes.length) {
-        [stall.dishes[from], stall.dishes[to]] = [stall.dishes[to]!, dish];
-      }
+      const sameList = (d: Dish, i: number) =>
+        d.isFeatured === dish.isFeatured && (direction === 'up' ? i < from : i > from);
+      const to =
+        direction === 'up'
+          ? stall.dishes.findLastIndex(sameList)
+          : stall.dishes.findIndex(sameList);
+      if (to !== -1) [stall.dishes[from], stall.dishes[to]] = [stall.dishes[to]!, dish];
       return stall;
     },
     setDishFeatured: async (id, isFeatured) => {
@@ -343,6 +357,58 @@ describe('PATCH /dishes/:id/featured', () => {
   });
 });
 
+describe('PUT /stalls/:id/photo', () => {
+  const withPhoto = (name: string, i: number) => ({
+    ...chickenRiceDish,
+    id: `6f1c2a4e-0000-4000-8000-0000000000d${i}`,
+    name,
+    imageUrl: `/images/dishes/${name.toLowerCase()}.jpg`,
+  });
+  const kopi = withPhoto('Kopi', 0);
+  const teh = { ...withPhoto('Teh', 1), isFeatured: true };
+  const noPhoto = { ...chickenRiceDish, id: '6f1c2a4e-0000-4000-8000-0000000000d2' };
+  const drinks = {
+    ...laksa,
+    id: '6f1c2a4e-0000-4000-8000-000000000005',
+    dishes: [kopi, teh, noPhoto],
+  };
+  const app = buildApp({ store: fakeStore([drinks, chickenRice]), adminApiKey: ADMIN_KEY });
+  afterAll(() => app.close());
+  const pick = (dishId: string | null, stallId = drinks.id) =>
+    app.inject({ method: 'PUT', url: `/stalls/${stallId}/photo`, payload: { dishId } });
+  const listed = async () =>
+    (await app.inject({ method: 'GET', url: '/stalls' }))
+      .json()
+      .stalls.find((s: { id: string }) => s.id === drinks.id);
+
+  it("shows the first featured dish's photo until the stall picks one", async () => {
+    expect(await listed()).toMatchObject({ photoDishId: null, photoUrl: teh.imageUrl });
+  });
+
+  it('picks a dish as the stall photo, without the admin key, and clears it', async () => {
+    const picked = await pick(kopi.id);
+    expect(picked.statusCode).toBe(200);
+    expect(picked.json().photoDishId).toBe(kopi.id);
+    expect(await listed()).toMatchObject({ photoUrl: kopi.imageUrl });
+
+    expect((await pick(null)).json().photoDishId).toBeNull();
+    expect(await listed()).toMatchObject({ photoUrl: teh.imageUrl });
+  });
+
+  it("refuses a dish with no photo, or another stall's", async () => {
+    const without = await pick(noPhoto.id);
+    expect(without.statusCode).toBe(400);
+    expect(without.json().message).toBe("Pick a dish on this stall's menu that has a photo");
+    expect((await pick(kopi.id, chickenRice.id)).statusCode).toBe(400);
+  });
+
+  it('returns 404 for an unknown stall, and 400 without dishId', async () => {
+    expect((await pick(null, UNKNOWN_ID)).statusCode).toBe(404);
+    const url = `/stalls/${drinks.id}/photo`;
+    expect((await app.inject({ method: 'PUT', url, payload: {} })).statusCode).toBe(400);
+  });
+});
+
 describe('POST /dishes/:id/move', () => {
   const dishes = ['Kopi', 'Teh', 'Milo'].map((name, i) => ({
     ...chickenRiceDish,
@@ -369,6 +435,26 @@ describe('POST /dishes/:id/move', () => {
     const res = await move(2, 'up'); // Milo, first after the test above
 
     expect(names(res)).toEqual(['Milo', 'Kopi', 'Teh']);
+  });
+
+  it('moves a dish past the next one in its own list only', async () => {
+    const menu = ['Kopi', 'Teh', 'Milo'].map((name, i) => ({
+      ...chickenRiceDish,
+      id: `6f1c2a4e-0000-4000-8000-0000000000e${i}`,
+      name,
+      isFeatured: name !== 'Teh',
+    }));
+    const stall = { ...laksa, id: '6f1c2a4e-0000-4000-8000-000000000006', dishes: menu };
+    const own = buildApp({ store: fakeStore([stall]) });
+
+    const res = await own.inject({
+      method: 'POST',
+      url: `/dishes/${menu[2]!.id}/move`,
+      payload: { direction: 'up' },
+    });
+
+    expect(names(res)).toEqual(['Milo', 'Teh', 'Kopi']);
+    await own.close();
   });
 
   it('returns 404 for an unknown dish, and 400 for another direction', async () => {

@@ -92,23 +92,31 @@ function postJson<T>(url: string, body: unknown): Promise<T> {
   });
 }
 
-// The menu preview is newer than the stall list: a menu-service deployed
-// before it sends none, and the cards then show only the stall.
+// The menu preview and the stall photo are newer than the stall list: a
+// menu-service deployed before them sends none, and the cards make do.
+type NewerFields = 'previewDishes' | 'fromPriceCents' | 'photoUrl' | 'photoDishId';
 type StallListResponse = {
-  stalls: (Omit<StallListItem, 'previewDishes' | 'fromPriceCents'> &
-    Partial<Pick<StallListItem, 'previewDishes' | 'fromPriceCents'>>)[];
+  stalls: (Omit<StallListItem, NewerFields> & Partial<Pick<StallListItem, NewerFields>>)[];
 };
 
 export async function fetchStalls(): Promise<StallListItem[]> {
   const body = await requestJson<StallListResponse>(`${MENU_API}/stalls`);
-  return body.stalls.map((stall) => ({
-    ...stall,
-    fromPriceCents: stall.fromPriceCents ?? null,
-    previewDishes: (stall.previewDishes ?? []).map((dish) => ({
-      ...dish,
-      imageUrl: resolveImageUrl(dish.imageUrl),
-    })),
-  }));
+  return body.stalls.map((stall) => {
+    const previewDishes = stall.previewDishes ?? [];
+    // Without photoUrl: the first preview dish's photo, as menu-service now does.
+    const photoUrl =
+      stall.photoUrl ?? previewDishes.find((dish) => dish.imageUrl)?.imageUrl ?? null;
+    return {
+      ...stall,
+      photoDishId: stall.photoDishId ?? null,
+      fromPriceCents: stall.fromPriceCents ?? null,
+      photoUrl: resolveImageUrl(photoUrl),
+      previewDishes: previewDishes.map((dish) => ({
+        ...dish,
+        imageUrl: resolveImageUrl(dish.imageUrl),
+      })),
+    };
+  });
 }
 
 export async function fetchStall(id: string): Promise<StallDetail> {

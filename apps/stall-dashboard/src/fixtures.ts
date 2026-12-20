@@ -27,6 +27,7 @@ export function makeStall(overrides: Partial<StallDetail> = {}): StallDetail {
     isOpen: true,
     avgPrepMinutes: 5,
     pausedUntil: null,
+    photoDishId: null,
     dishes: [],
     ...overrides,
   };

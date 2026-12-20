@@ -67,6 +67,11 @@ export const UpdateDishFeaturedBodySchema = z.object({
   isFeatured: z.boolean(),
 });
 
+// The stall's photo on the stall list: one of its dishes with a photo, or none.
+export const SetStallPhotoBodySchema = z.object({
+  dishId: z.uuid().nullable().describe('A dish of this stall that has a photo; null for none'),
+});
+
 // One place earlier or later on the menu: also from the stall's tablet.
 export const MoveDishBodySchema = z.object({
   direction: z.enum(['up', 'down']).describe('up: one place earlier; down: one place later'),

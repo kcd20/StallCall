@@ -17,6 +17,10 @@ export const StallSummarySchema = z.object({
     .datetime()
     .nullable()
     .describe('UTC. Not taking new orders until then (the stall is too busy); null if not paused'),
+  photoDishId: z
+    .uuid()
+    .nullable()
+    .describe("The dish whose photo is the stall's photo on the stall list; null if none picked"),
 });
 
 export const DishSchema = z.object({
@@ -51,6 +55,12 @@ export const StallListItemSchema = StallSummarySchema.extend({
     .nonnegative()
     .nullable()
     .describe('The cheapest dish that can be ordered now; null if none can'),
+  photoUrl: z
+    .string()
+    .nullable()
+    .describe(
+      "The stall's photo: its picked dish's photo, else the first preview dish's; null if none",
+    ),
 });
 
 export const StallListSchema = z.object({

@@ -22,7 +22,11 @@ model Stall {
   // Too busy: no new orders until this time (a stall pauses for 15 or 30
   // minutes from its tablet). null, or in the past: taking orders.
   pausedUntil    DateTime? @map("paused_until") @db.Timestamptz(3)
-  dishes         Dish[]
+  // The stall's photo on the customers' stall list: one of its dishes' photos,
+  // picked from its tablet. null: the first featured dish's photo instead.
+  photoDishId    String?   @unique @map("photo_dish_id") @db.Uuid
+  photoDish      Dish?     @relation("StallPhoto", fields: [photoDishId], references: [id], onDelete: SetNull)
+  dishes         Dish[]    @relation("StallDishes")
 
   @@unique([hawkerCentre, stallNumber])
   @@map("stalls")
@@ -32,7 +36,7 @@ model Stall {
 model Dish {
   id          String  @id @default(uuid()) @db.Uuid
   stallId     String  @map("stall_id") @db.Uuid
-  stall       Stall   @relation(fields: [stallId], references: [id], onDelete: Cascade)
+  stall       Stall   @relation("StallDishes", fields: [stallId], references: [id], onDelete: Cascade)
   name        String
   description String  @default("")
   priceCents  Int     @map("price_cents") // SGD, integer cents
@@ -42,6 +46,7 @@ model Dish {
   isFeatured  Boolean @default(false) @map("is_featured")
   // Where the stall put it on its menu: 0 first. Customers see dishes in this order.
   position    Int     @default(0)
+  photoOf     Stall?  @relation("StallPhoto")
 
   @@index([stallId])
   @@map("dishes")

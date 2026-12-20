@@ -23,10 +23,16 @@ describe('menuPreview', () => {
         { name: 'Roasted Chicken Rice', imageUrl: null },
       ],
       fromPriceCents: 450,
+      // No photo picked: the first preview dish with one.
+      photoUrl: '/images/dishes/half-chicken.jpg',
     });
   });
 
   it('is empty, with no price, when nothing can be ordered', () => {
-    expect(menuPreview([])).toEqual({ previewDishes: [], fromPriceCents: null });
+    expect(menuPreview([])).toEqual({ previewDishes: [], fromPriceCents: null, photoUrl: null });
+  });
+
+  it("uses the stall's picked photo, even when nothing else has one", async () => {
+    expect(menuPreview([], '/images/dishes/kopi.jpg').photoUrl).toBe('/images/dishes/kopi.jpg');
   });
 });

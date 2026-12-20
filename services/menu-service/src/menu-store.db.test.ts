@@ -56,6 +56,8 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
         isOpen: true,
         avgPrepMinutes: 10,
         pausedUntil: null,
+        photoDishId: null,
+        photoUrl: null,
         previewDishes: [{ name: 'Chicken Rice', imageUrl: null }],
         fromPriceCents: 450,
       });
@@ -221,6 +223,25 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
       expect(names(await store.getStall(other.id))).toEqual(['Elsewhere']);
     });
 
+    it('moves a dish within its own list: featured, or the rest', async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+      const kopi = await store.createDish(stall.id, newDish('Kopi'));
+      const teh = await store.createDish(stall.id, newDish('Teh'));
+      const milo = await store.createDish(stall.id, newDish('Milo'));
+      await store.setDishFeatured(kopi!.id, true);
+      await store.setDishFeatured(milo!.id, true);
+      const names = (detail: { dishes: { name: string }[] } | null) =>
+        detail?.dishes.map((d) => d.name);
+
+      // Milo moves past Kopi, the featured dish before it, not past Teh.
+      expect(names(await store.moveDish(milo!.id, 'up'))).toEqual(['Milo', 'Teh', 'Kopi']);
+      // Teh is the only dish that isn't featured: nowhere to go.
+      expect(names(await store.moveDish(teh!.id, 'down'))).toEqual(['Milo', 'Teh', 'Kopi']);
+
+      const [listed] = await store.listStalls();
+      expect(listed?.previewDishes.map((d) => d.name)).toEqual(['Milo', 'Kopi', 'Teh']);
+    });
+
     it('mends positions that clash', async () => {
       const stall = await addStall('Maxwell Food Centre', '#01-02');
       // All at position 0, as after the migration on a menu with no order yet.
@@ -234,6 +255,54 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
 
     it('returns null for a dish that does not exist', async () => {
       expect(await store.moveDish(crypto.randomUUID(), 'up')).toBeNull();
+    });
+  });
+
+  describe('setStallPhoto', () => {
+    it("picks one of the stall's dishes with a photo, shown even when sold out", async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+      const kopi = await db.dish.create({
+        data: { stallId: stall.id, name: 'Kopi', priceCents: 150, imageUrl: '/kopi.jpg' },
+      });
+      await db.dish.create({
+        data: { stallId: stall.id, name: 'Teh', priceCents: 150, imageUrl: '/teh.jpg' },
+      });
+
+      expect(await store.setStallPhoto(stall.id, kopi.id)).toMatchObject({ photoDishId: kopi.id });
+      await store.updateDish(kopi.id, { isAvailable: false });
+
+      const [listed] = await store.listStalls();
+      expect(listed).toMatchObject({ photoDishId: kopi.id, photoUrl: '/kopi.jpg' });
+      expect(listed?.previewDishes.map((d) => d.name)).toEqual(['Teh']);
+
+      expect(await store.setStallPhoto(stall.id, null)).toMatchObject({ photoDishId: null });
+      expect((await store.listStalls())[0]?.photoUrl).toBe('/teh.jpg');
+    });
+
+    it("refuses a dish with no photo, or another stall's", async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+      const other = await addStall('Maxwell Food Centre', '#01-03');
+      const plain = await addDish(stall.id, 'Plain Rice');
+      const elsewhere = await db.dish.create({
+        data: { stallId: other.id, name: 'Laksa', priceCents: 600, imageUrl: '/laksa.jpg' },
+      });
+
+      expect(await store.setStallPhoto(stall.id, plain.id)).toBe('not-allowed');
+      expect(await store.setStallPhoto(stall.id, elsewhere.id)).toBe('not-allowed');
+      expect(await store.setStallPhoto(stall.id, crypto.randomUUID())).toBe('not-allowed');
+    });
+
+    it('clears when the dish is deleted, and returns null for no such stall', async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+      const kopi = await db.dish.create({
+        data: { stallId: stall.id, name: 'Kopi', priceCents: 150, imageUrl: '/kopi.jpg' },
+      });
+      await store.setStallPhoto(stall.id, kopi.id);
+
+      await db.dish.delete({ where: { id: kopi.id } });
+
+      expect((await store.getStall(stall.id))?.photoDishId).toBeNull();
+      expect(await store.setStallPhoto(crypto.randomUUID(), null)).toBeNull();
     });
   });
 

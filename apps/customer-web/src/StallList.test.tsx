@@ -14,8 +14,10 @@ function makeStall(overrides: Partial<Stall>): Stall {
     isOpen: true,
     avgPrepMinutes: 5,
     pausedUntil: null,
+    photoDishId: null,
     previewDishes: [],
     fromPriceCents: null,
+    photoUrl: null,
     ...overrides,
   };
 }
@@ -40,22 +42,14 @@ describe('StallList', () => {
     expect(fetch.mock.calls[0]?.[0]).toBe(STALLS_URL);
   });
 
-  it("shows a dish's photo, loading menu-service's own through the proxy", async () => {
-    const dish = (name: string, imageUrl: string | null) => ({ name, imageUrl });
+  it("shows the stall's photo, loading menu-service's own through the proxy", async () => {
     mockFetch({
       [STALLS_URL]: () =>
         jsonResponse({
           stalls: [
-            // The first dish with a photo.
-            makeStall({
-              name: 'Ah Kow',
-              previewDishes: [dish('Half Chicken', null), dish('Rice', '/images/dishes/rice.jpg')],
-            }),
-            makeStall({
-              name: 'Katong',
-              previewDishes: [dish('Laksa', 'https://cdn.example.com/laksa.jpg')],
-            }),
-            makeStall({ name: 'Kopi Kaki', previewDishes: [dish('Kopi', null)] }),
+            makeStall({ name: 'Ah Kow', photoUrl: '/images/dishes/rice.jpg' }),
+            makeStall({ name: 'Katong', photoUrl: 'https://cdn.example.com/laksa.jpg' }),
+            makeStall({ name: 'Kopi Kaki', photoUrl: null }),
           ],
         }),
     });
@@ -70,6 +64,24 @@ describe('StallList', () => {
     // No photo: the stall's initial instead.
     expect(photo('Kopi Kaki')).toBeUndefined();
     expect(card('Kopi Kaki')).toHaveTextContent(/^K/);
+  });
+
+  it("uses a preview dish's photo from a menu-service that sends no stall photo", async () => {
+    const older: Partial<Stall> = makeStall({
+      name: 'Ah Kow',
+      previewDishes: [
+        { name: 'Half Chicken', imageUrl: null },
+        { name: 'Rice', imageUrl: '/images/dishes/rice.jpg' },
+      ],
+    });
+    delete older.photoUrl;
+    delete older.photoDishId;
+    mockFetch({ [STALLS_URL]: () => jsonResponse({ stalls: [older] }) });
+
+    renderApp('/');
+
+    const card = await screen.findByRole('article', { name: 'Ah Kow' });
+    expect(card.querySelector('img')?.getAttribute('src')).toBe('/api/menu/images/dishes/rice.jpg');
   });
 
   it('previews what each stall sells, and from what price', async () => {
@@ -102,6 +114,8 @@ describe('StallList', () => {
     const older: Partial<Stall> = makeStall({ name: 'Older' });
     delete older.previewDishes;
     delete older.fromPriceCents;
+    delete older.photoUrl;
+    delete older.photoDishId;
     mockFetch({ [STALLS_URL]: () => jsonResponse({ stalls: [older] }) });
 
     renderApp('/');
