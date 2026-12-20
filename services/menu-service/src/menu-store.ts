@@ -51,7 +51,6 @@ const stallSummaryFields = {
   cuisine: true,
   isOpen: true,
   avgPrepMinutes: true,
-  imageUrl: true,
   pausedUntil: true,
 } as const;
 

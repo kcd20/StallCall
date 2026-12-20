@@ -234,7 +234,7 @@ describe('StallMenu', () => {
 
   it('shows no cover photo, only the dishes’ pictures', async () => {
     const halfChicken = makeDish({ name: 'Half Chicken', imageUrl: '/images/dishes/half.jpg' });
-    serveStall(makeStall({ imageUrl: '/images/stalls/ah-kow.jpg', dishes: [halfChicken] }));
+    serveStall(makeStall({ dishes: [halfChicken] }));
 
     renderApp(`/stalls/${STALL_ID}`);
     await screen.findByRole('article', { name: 'Half Chicken' });

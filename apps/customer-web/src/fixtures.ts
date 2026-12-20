@@ -32,7 +32,6 @@ export function makeStall(overrides: Partial<StallDetail> = {}): StallDetail {
     cuisine: 'Chicken Rice',
     isOpen: true,
     avgPrepMinutes: 5,
-    imageUrl: null,
     pausedUntil: null,
     dishes: [
       makeDish({ name: 'Steamed Chicken Rice', priceCents: 450 }),

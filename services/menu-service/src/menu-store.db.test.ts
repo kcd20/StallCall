@@ -47,7 +47,6 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
         // Defaults from the database
         isOpen: true,
         avgPrepMinutes: 10,
-        imageUrl: null,
         pausedUntil: null,
         previewDishes: [{ name: 'Chicken Rice', imageUrl: null }],
         fromPriceCents: 450,

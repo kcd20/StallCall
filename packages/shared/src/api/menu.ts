@@ -13,10 +13,6 @@ export const StallSummarySchema = z.object({
   cuisine: z.string(),
   isOpen: z.boolean(),
   avgPrepMinutes: z.int().nonnegative(),
-  imageUrl: z
-    .string()
-    .nullable()
-    .describe('A photo of the stall front: a full URL, or a path on menu-service'),
   pausedUntil: z.iso
     .datetime()
     .nullable()

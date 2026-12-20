@@ -13,7 +13,6 @@ function makeStall(overrides: Partial<Stall>): Stall {
     cuisine: 'Chicken Rice',
     isOpen: true,
     avgPrepMinutes: 5,
-    imageUrl: null,
     pausedUntil: null,
     previewDishes: [],
     fromPriceCents: null,
@@ -47,10 +46,9 @@ describe('StallList', () => {
       [STALLS_URL]: () =>
         jsonResponse({
           stalls: [
-            // The first dish with a photo, not the stall front.
+            // The first dish with a photo.
             makeStall({
               name: 'Ah Kow',
-              imageUrl: '/images/stalls/ah-kow.jpg',
               previewDishes: [dish('Half Chicken', null), dish('Rice', '/images/dishes/rice.jpg')],
             }),
             makeStall({
