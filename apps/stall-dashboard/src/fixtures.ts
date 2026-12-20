@@ -12,6 +12,7 @@ export function makeDish(overrides: Partial<Dish> = {}): Dish {
     priceCents: 450,
     isAvailable: true,
     imageUrl: null,
+    isFeatured: false,
     ...overrides,
   };
 }

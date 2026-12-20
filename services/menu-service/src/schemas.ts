@@ -11,11 +11,14 @@ export {
   DishSchema,
   ErrorSchema,
   HealthSchema,
+  MAX_FEATURED_DISHES,
   StallDetailSchema,
+  StallListItemSchema,
   StallListSchema,
   StallSummarySchema,
   type Dish,
   type StallDetail,
+  type StallListItem,
   type StallSummary,
 } from '@stallcall/shared';
 
@@ -59,11 +62,18 @@ export const UpdateDishAvailabilityBodySchema = z.object({
   isAvailable: z.boolean(),
 });
 
+// Featured on the stall list or not: also from the stall's tablet, no admin key needed.
+export const UpdateDishFeaturedBodySchema = z.object({
+  isFeatured: z.boolean(),
+});
+
 export const CreateDishBodySchema = z.object({
   name: z.string().trim().min(1).max(100),
   description: z.string().trim().max(500).default(''),
   priceCents,
   isAvailable: z.boolean().default(true),
+  // Not isFeatured: a new dish starts unfeatured, and only PATCH
+  // /dishes/:id/featured, which keeps to the limit, features it.
   imageUrl: z.url().nullable().default(null),
 });
 
@@ -79,3 +89,4 @@ export type UpdateStallBody = z.infer<typeof UpdateStallBodySchema>;
 export type CreateDishBody = z.output<typeof CreateDishBodySchema>;
 export type UpdateDishBody = z.infer<typeof UpdateDishBodySchema>;
 export type UpdateDishAvailabilityBody = z.infer<typeof UpdateDishAvailabilityBodySchema>;
+export type UpdateDishFeaturedBody = z.infer<typeof UpdateDishFeaturedBodySchema>;

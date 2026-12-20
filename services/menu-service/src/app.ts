@@ -22,12 +22,14 @@ import {
   DishSchema,
   ErrorSchema,
   HealthSchema,
+  MAX_FEATURED_DISHES,
   StallDetailSchema,
   StallListSchema,
   StallParamsSchema,
   StallSummarySchema,
   UpdateDishAvailabilityBodySchema,
   UpdateDishBodySchema,
+  UpdateDishFeaturedBodySchema,
   UpdateStallBodySchema,
 } from './schemas.js';
 
@@ -209,6 +211,31 @@ function routes(store: MenuStore, requireAdmin: AdminCheck): FastifyPluginAsyncZ
       async (request, reply) => {
         const dish = await store.updateDish(request.params.id, request.body);
         if (!dish) return reply.code(404).send(notFound('Dish not found'));
+        return dish;
+      },
+    );
+
+    app.patch(
+      '/dishes/:id/featured',
+      {
+        schema: {
+          tags: ['dishes'],
+          summary: `Feature a dish first on the stall list (up to ${MAX_FEATURED_DISHES} a stall), or stop`,
+          params: DishParamsSchema,
+          body: UpdateDishFeaturedBodySchema,
+          response: { 200: DishSchema, 400: ErrorSchema, 404: ErrorSchema, 409: ErrorSchema },
+        },
+      },
+      async (request, reply) => {
+        const dish = await store.setDishFeatured(request.params.id, request.body.isFeatured);
+        if (!dish) return reply.code(404).send(notFound('Dish not found'));
+        if (dish === 'too-many') {
+          return reply.code(409).send({
+            statusCode: 409,
+            error: 'Conflict',
+            message: `A stall can feature up to ${MAX_FEATURED_DISHES} dishes`,
+          });
+        }
         return dish;
       },
     );

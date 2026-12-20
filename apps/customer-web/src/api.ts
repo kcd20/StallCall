@@ -5,7 +5,7 @@ import type {
   Order,
   Payment,
   StallDetail,
-  StallSummary as Stall,
+  StallListItem,
 } from '@stallcall/shared';
 
 // Calls to the backend services. In development these go through the Vite
@@ -42,6 +42,7 @@ export type {
   OrderItem,
   Payment,
   StallDetail,
+  StallListItem,
   StallSummary as Stall,
 } from '@stallcall/shared';
 
@@ -91,9 +92,24 @@ function postJson<T>(url: string, body: unknown): Promise<T> {
   });
 }
 
-export async function fetchStalls(): Promise<Stall[]> {
-  const body = await requestJson<{ stalls: Stall[] }>(`${MENU_API}/stalls`);
-  return body.stalls.map((stall) => ({ ...stall, imageUrl: resolveImageUrl(stall.imageUrl) }));
+// The menu preview is newer than the stall list: a menu-service deployed
+// before it sends none, and the cards then show only the stall.
+type StallListResponse = {
+  stalls: (Omit<StallListItem, 'previewDishes' | 'fromPriceCents'> &
+    Partial<Pick<StallListItem, 'previewDishes' | 'fromPriceCents'>>)[];
+};
+
+export async function fetchStalls(): Promise<StallListItem[]> {
+  const body = await requestJson<StallListResponse>(`${MENU_API}/stalls`);
+  return body.stalls.map((stall) => ({
+    ...stall,
+    imageUrl: resolveImageUrl(stall.imageUrl),
+    fromPriceCents: stall.fromPriceCents ?? null,
+    previewDishes: (stall.previewDishes ?? []).map((dish) => ({
+      ...dish,
+      imageUrl: resolveImageUrl(dish.imageUrl),
+    })),
+  }));
 }
 
 export async function fetchStall(id: string): Promise<StallDetail> {

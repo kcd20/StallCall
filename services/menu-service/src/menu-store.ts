@@ -1,11 +1,14 @@
 import type { Db } from './db.js';
 import { Prisma } from './generated/prisma/client.js';
+import { menuPreview } from './menu-preview.js';
 // The API shapes come from the Zod schemas, not from Prisma, so adding a
 // database column never changes the API by accident.
+import { MAX_FEATURED_DISHES } from './schemas.js';
 import type {
   CreateDishBody,
   Dish,
   StallDetail,
+  StallListItem,
   StallSummary,
   UpdateDishBody,
   UpdateStallBody,
@@ -15,11 +18,13 @@ import type {
 // interface, so tests can pass an in-memory fake instead of Postgres.
 // Methods return null when the stall or dish doesn't exist.
 export interface MenuStore {
-  listStalls(): Promise<StallSummary[]>;
+  listStalls(): Promise<StallListItem[]>;
   getStall(id: string): Promise<StallDetail | null>;
   updateStall(id: string, changes: UpdateStallBody): Promise<StallSummary | null>;
   createDish(stallId: string, dish: CreateDishBody): Promise<Dish | null>;
   updateDish(id: string, changes: UpdateDishBody): Promise<Dish | null>;
+  // 'too-many': the stall already features MAX_FEATURED_DISHES other dishes.
+  setDishFeatured(id: string, isFeatured: boolean): Promise<Dish | null | 'too-many'>;
 }
 
 // Prisma gives a Date; the API sends an ISO 8601 string in UTC.
@@ -57,6 +62,7 @@ const dishFields = {
   priceCents: true,
   isAvailable: true,
   imageUrl: true,
+  isFeatured: true,
 } as const;
 
 // Prisma error codes (https://www.prisma.io/docs/orm/reference/error-reference):
@@ -94,10 +100,18 @@ export function createPrismaMenuStore(db: Db): MenuStore {
     listStalls: async () =>
       (
         await db.stall.findMany({
-          select: stallSummaryFields,
+          select: {
+            ...stallSummaryFields,
+            // Only what can be ordered now: the list shouldn't tempt with a sold-out dish.
+            dishes: {
+              where: { isAvailable: true },
+              select: { name: true, imageUrl: true, priceCents: true },
+              orderBy: [{ isFeatured: 'desc' }, { name: 'asc' }],
+            },
+          },
           orderBy: [{ hawkerCentre: 'asc' }, { stallNumber: 'asc' }],
         })
-      ).map(stallToApi),
+      ).map(({ dishes, ...stall }) => ({ ...stallToApi(stall), ...menuPreview(dishes) })),
 
     getStall: async (id) => {
       const stall = await db.stall.findUnique({
@@ -125,5 +139,23 @@ export function createPrismaMenuStore(db: Db): MenuStore {
       nullIfMissing(
         db.dish.update({ where: { id }, data: definedOnly(changes), select: dishFields }),
       ),
+
+    // Two tablets featuring at the same moment could pass the count together
+    // and make it 4; harmless, as the stall list only shows the first 3.
+    setDishFeatured: (id, isFeatured) =>
+      db.$transaction(async (tx) => {
+        const dish = await tx.dish.findUnique({
+          where: { id },
+          select: { stallId: true, isFeatured: true },
+        });
+        if (!dish) return null;
+        if (isFeatured && !dish.isFeatured) {
+          const featured = await tx.dish.count({
+            where: { stallId: dish.stallId, isFeatured: true },
+          });
+          if (featured >= MAX_FEATURED_DISHES) return 'too-many' as const;
+        }
+        return tx.dish.update({ where: { id }, data: { isFeatured }, select: dishFields });
+      }),
   };
 }

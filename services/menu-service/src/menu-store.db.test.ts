@@ -29,7 +29,7 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
   }
 
   describe('listStalls', () => {
-    it('sorts by hawker centre, then stall number, without dishes', async () => {
+    it('sorts by hawker centre, then stall number, with a preview of the menu', async () => {
       const b = await addStall('Maxwell Food Centre', '#01-10');
       const a = await addStall('Maxwell Food Centre', '#01-02');
       const c = await addStall('Amoy Street Food Centre', '#02-05');
@@ -49,6 +49,23 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
         avgPrepMinutes: 10,
         imageUrl: null,
         pausedUntil: null,
+        previewDishes: [{ name: 'Chicken Rice', imageUrl: null }],
+        fromPriceCents: 450,
+      });
+      expect(stalls[2]).toMatchObject({ previewDishes: [], fromPriceCents: null });
+    });
+
+    it('leaves sold-out dishes out of the preview', async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+      await addDish(stall.id, 'Chicken Rice', 450);
+      const soldOut = await addDish(stall.id, 'Ayam Penyet', 300);
+      await db.dish.update({ where: { id: soldOut.id }, data: { isAvailable: false } });
+
+      const [listed] = await store.listStalls();
+
+      expect(listed).toMatchObject({
+        previewDishes: [{ name: 'Chicken Rice', imageUrl: null }],
+        fromPriceCents: 450,
       });
     });
   });
@@ -138,6 +155,7 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
         priceCents: 450,
         isAvailable: true,
         imageUrl: '/images/dishes/steamed-chicken-rice.jpg',
+        isFeatured: false,
       });
       expect((await store.getStall(stall.id))?.dishes).toEqual([dish]);
     });
@@ -172,6 +190,39 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
 
     it('returns null for a dish that does not exist', async () => {
       expect(await store.updateDish(crypto.randomUUID(), { isAvailable: false })).toBeNull();
+    });
+  });
+
+  describe('setDishFeatured', () => {
+    it("features up to 3 of a stall's dishes, first in the stall list", async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+      const other = await addStall('Maxwell Food Centre', '#01-03');
+      const [a, b, c, d] = await Promise.all(
+        ['Apple', 'Banana', 'Cherry', 'Durian'].map((name) => addDish(stall.id, name)),
+      );
+      // Another stall's featured dish doesn't count towards this one's 3.
+      await store.setDishFeatured((await addDish(other.id, 'Elsewhere')).id, true);
+
+      for (const dish of [d!, c!, b!]) {
+        expect(await store.setDishFeatured(dish.id, true)).toMatchObject({ isFeatured: true });
+      }
+      expect(await store.setDishFeatured(a!.id, true)).toBe('too-many');
+      // Already featured: not a 4th.
+      expect(await store.setDishFeatured(d!.id, true)).toMatchObject({ isFeatured: true });
+
+      const [listed] = await store.listStalls();
+      expect(listed?.previewDishes.map((dish) => dish.name)).toEqual([
+        'Banana',
+        'Cherry',
+        'Durian',
+      ]);
+
+      await store.setDishFeatured(d!.id, false);
+      expect(await store.setDishFeatured(a!.id, true)).toMatchObject({ isFeatured: true });
+    });
+
+    it('returns null for a dish that does not exist', async () => {
+      expect(await store.setDishFeatured(crypto.randomUUID(), true)).toBeNull();
     });
   });
 });

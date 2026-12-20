@@ -44,10 +44,6 @@
   .hero h1 {
     font-size: 32px;
   }
-
-  .photo {
-    height: 110px;
-  }
 }
 
 .centre + .centre {
@@ -91,7 +87,7 @@
   list-style: none;
   display: flex;
   flex-direction: column;
-  gap: 16px;
+  gap: 12px;
 }
 
 .cardLink {
@@ -108,9 +104,9 @@
 
 .card {
   display: flex;
-  flex-direction: column;
-  gap: 10px;
-  padding: 16px 16px 16px 18px;
+  align-items: flex-start;
+  gap: 14px;
+  padding: 12px 14px 12px 12px;
   background: var(--color-card);
   border: var(--border-bold);
   border-radius: var(--radius-card);
@@ -134,16 +130,33 @@
   box-shadow: 0 0 0 var(--color-ink);
 }
 
-/* The stall's photo across the top of its card, as in screen C2. */
-.photo {
-  display: block;
-  width: calc(100% + 34px);
-  height: 140px;
-  margin: -16px -16px 4px -18px;
+/* A dish photo, or the stall's initial when it has none. */
+.thumb {
+  flex: none;
+  width: 72px;
+  height: 72px;
+  overflow: hidden;
+  border: var(--border-bold);
+  border-radius: 14px;
+  display: grid;
+  place-items: center;
+  background: var(--color-accent-soft);
+  color: var(--color-accent-ink);
+  font: 800 30px var(--font-display);
+}
+
+.thumb img {
+  width: 100%;
+  height: 100%;
   object-fit: cover;
-  border-bottom: var(--border-bold);
-  border-radius: calc(var(--radius-card) - 2px) calc(var(--radius-card) - 2px) 0 0;
-  background: var(--color-sunk);
+}
+
+.body {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
 }
 
 .card[data-open='false'] {
@@ -152,7 +165,7 @@
 
 .top {
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
 }
@@ -160,10 +173,12 @@
 .name {
   margin: 0;
   flex: 1;
-  font: 800 19px/1.15 var(--font-body);
+  padding-top: 3px;
+  font: 800 17px/1.2 var(--font-body);
 }
 
 .closed {
+  flex: none;
   height: 30px;
   padding: 0 12px;
   border-radius: var(--radius-pill);
@@ -176,26 +191,25 @@
   white-space: nowrap;
 }
 
-.meta {
-  display: flex;
-  align-items: center;
-  gap: 10px;
-  font-weight: 700;
+.meta,
+.dishes {
+  margin: 0;
+  font-weight: 600;
   font-size: 14px;
   color: var(--color-ink-muted);
 }
 
 .number {
+  font-weight: 700;
   color: var(--color-ink);
 }
 
-.tag {
-  height: 26px;
-  padding: 0 10px;
-  border-radius: 13px;
-  display: inline-flex;
-  align-items: center;
-  background: var(--color-sunk);
+/* One line; a long menu trails off. */
+.dishes {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+  font-weight: 500;
 }
 
 @media (prefers-reduced-motion: reduce) {

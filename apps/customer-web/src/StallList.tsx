@@ -2,10 +2,11 @@ import { useQuery } from '@tanstack/react-query';
 import { useId } from 'react';
 import { Link } from 'react-router';
 import { Button, WaitBadge } from '@stallcall/ui';
-import { fetchStalls, type Stall } from './api.ts';
+import { fetchStalls, type StallListItem as Stall } from './api.ts';
 import { CartBar } from './CartBar.tsx';
 import { Message } from './Message.tsx';
 import { formatTime } from './deadline.ts';
+import { formatPrice } from './money.ts';
 import { RecentOrders } from './RecentOrders.tsx';
 import { stallState } from './stall-state.ts';
 import { useNow } from './useNow.ts';
@@ -92,7 +93,8 @@ function HawkerCentre({ name, stalls }: { name: string; stalls: Stall[] }) {
 }
 
 // The whole card is one link to the stall's menu. Closed stalls link too:
-// their menu can still be browsed.
+// their menu can still be browsed. A row: a dish photo, then what the stall is,
+// what it sells and how long it takes.
 function StallCard({
   stall,
   now,
@@ -103,26 +105,38 @@ function StallCard({
   waitMinutes: number;
 }) {
   const { takingOrders, pausedUntil } = stallState(stall, now);
+  const photo = stall.previewDishes.find((dish) => dish.imageUrl)?.imageUrl ?? null;
   return (
     <Link to={`/stalls/${stall.id}`} className={styles.cardLink}>
       <article className={styles.card} data-open={takingOrders} aria-label={stall.name}>
-        {stall.imageUrl && (
-          // alt="": the stall's name is the heading right below.
-          <img className={styles.photo} src={stall.imageUrl} alt="" loading="lazy" />
-        )}
-        <div className={styles.top}>
-          <h3 className={styles.name}>{stall.name}</h3>
-          {takingOrders ? (
-            <WaitBadge minutes={waitMinutes} busy={waitMinutes >= BUSY_WAIT_MINUTES} />
+        <div className={styles.thumb} aria-hidden="true">
+          {photo ? (
+            // alt="": decoration; the dishes are named in the card.
+            <img src={photo} alt="" loading="lazy" />
           ) : (
-            <span className={styles.closed}>
-              {pausedUntil ? `Paused till ${formatTime(pausedUntil)}` : 'Closed'}
-            </span>
+            <span>{stall.name.charAt(0)}</span>
           )}
         </div>
-        <div className={styles.meta}>
-          <span className={styles.number}>{stall.stallNumber}</span>
-          <span className={styles.tag}>{stall.cuisine}</span>
+        <div className={styles.body}>
+          <div className={styles.top}>
+            <h3 className={styles.name}>{stall.name}</h3>
+            {takingOrders ? (
+              <WaitBadge minutes={waitMinutes} busy={waitMinutes >= BUSY_WAIT_MINUTES} />
+            ) : (
+              <span className={styles.closed}>
+                {pausedUntil ? `Paused till ${formatTime(pausedUntil)}` : 'Closed'}
+              </span>
+            )}
+          </div>
+          <p className={styles.meta}>
+            <span className={styles.number}>{stall.stallNumber}</span> · {stall.cuisine}
+            {stall.fromPriceCents !== null && <> · from {formatPrice(stall.fromPriceCents)}</>}
+          </p>
+          {stall.previewDishes.length > 0 && (
+            <p className={styles.dishes}>
+              {stall.previewDishes.map((dish) => dish.name).join(' · ')}
+            </p>
+          )}
         </div>
       </article>
     </Link>
@@ -144,11 +158,15 @@ function LoadingCards() {
       <div className={styles.list} aria-hidden="true">
         {[1, 2, 3].map((n) => (
           <div key={n} className={styles.card}>
-            <div className={styles.top}>
-              <span className={styles.bone} style={{ width: '58%', height: 18 }} />
-              <span className={styles.bone} style={{ width: 64, height: 24 }} />
+            <span className={`${styles.thumb} ${styles.bone}`} />
+            <div className={styles.body}>
+              <div className={styles.top}>
+                <span className={styles.bone} style={{ width: '58%', height: 18 }} />
+                <span className={styles.bone} style={{ width: 64, height: 24 }} />
+              </div>
+              <span className={styles.bone} style={{ width: '50%', height: 14 }} />
+              <span className={styles.bone} style={{ width: '80%', height: 14 }} />
             </div>
-            <span className={styles.bone} style={{ width: '40%', height: 14 }} />
           </div>
         ))}
       </div>

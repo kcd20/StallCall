@@ -1,5 +1,6 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import { buildApp } from './app.js';
+import { menuPreview } from './menu-preview.js';
 import type { MenuStore } from './menu-store.js';
 import type { StallDetail } from './schemas.js';
 
@@ -21,6 +22,7 @@ const chickenRice: StallDetail = {
       priceCents: 450,
       isAvailable: true,
       imageUrl: null,
+      isFeatured: false,
     },
   ],
 };
@@ -48,8 +50,18 @@ function fakeStore(initial: StallDetail[]): MenuStore {
     stalls.flatMap((stall) => stall.dishes).find((dish) => dish.id === id);
 
   return {
-    // The list endpoint returns stalls without their dishes.
-    listStalls: async () => stalls.map(summary),
+    // The list endpoint returns stalls with a preview of their menu, not the dishes.
+    listStalls: async () =>
+      stalls.map((stall) => ({
+        ...summary(stall),
+        ...menuPreview(
+          stall.dishes
+            .filter((dish) => dish.isAvailable)
+            .sort(
+              (a, b) => Number(b.isFeatured) - Number(a.isFeatured) || a.name.localeCompare(b.name),
+            ),
+        ),
+      })),
     getStall: async (id) => findStall(id) ?? null,
     updateStall: async (id, { pauseMinutes, ...changes }) => {
       const stall = findStall(id);
@@ -64,7 +76,7 @@ function fakeStore(initial: StallDetail[]): MenuStore {
     createDish: async (stallId, input) => {
       const stall = findStall(stallId);
       if (!stall) return null;
-      const dish = { id: crypto.randomUUID(), ...input };
+      const dish = { id: crypto.randomUUID(), ...input, isFeatured: false };
       stall.dishes.push(dish);
       return dish;
     },
@@ -72,6 +84,15 @@ function fakeStore(initial: StallDetail[]): MenuStore {
       const dish = findDish(id);
       if (!dish) return null;
       Object.assign(dish, changes);
+      return dish;
+    },
+    setDishFeatured: async (id, isFeatured) => {
+      const dish = findDish(id);
+      if (!dish) return null;
+      const stall = stalls.find((s) => s.dishes.includes(dish))!;
+      const others = stall.dishes.filter((d) => d.isFeatured && d !== dish).length;
+      if (isFeatured && others >= 3) return 'too-many';
+      dish.isFeatured = isFeatured;
       return dish;
     },
   };
@@ -109,7 +130,7 @@ describe("GET /wake (the apps' wake-up check)", () => {
 });
 
 describe('GET /stalls', () => {
-  it('returns every stall from the store, without dishes', async () => {
+  it('returns every stall from the store, with a preview of its menu instead of dishes', async () => {
     const app = buildApp({ store: fakeStore([chickenRice, laksa]) });
 
     const res = await app.inject({ method: 'GET', url: '/stalls' });
@@ -118,6 +139,8 @@ describe('GET /stalls', () => {
     const { stalls } = res.json();
     expect(stalls.map((s: { name: string }) => s.name)).toEqual([chickenRice.name, laksa.name]);
     expect(stalls[0]).not.toHaveProperty('dishes');
+    expect(stalls[0]).toHaveProperty('previewDishes');
+    expect(stalls[0]).toHaveProperty('fromPriceCents');
     await app.close();
   });
 
@@ -257,6 +280,60 @@ describe('PATCH /dishes/:id/availability', () => {
   });
 });
 
+describe('PATCH /dishes/:id/featured', () => {
+  const dishes = ['Kopi', 'Teh', 'Milo', 'Bandung'].map((name, i) => ({
+    ...chickenRiceDish,
+    id: `6f1c2a4e-0000-4000-8000-0000000000b${i}`,
+    name,
+  }));
+  const drinks = { ...laksa, id: '6f1c2a4e-0000-4000-8000-000000000003', dishes };
+  const app = buildApp({ store: fakeStore([drinks]), adminApiKey: ADMIN_KEY });
+  afterAll(() => app.close());
+  const feature = (i: number, isFeatured: boolean) =>
+    app.inject({
+      method: 'PATCH',
+      url: `/dishes/${dishes[i]!.id}/featured`,
+      payload: { isFeatured },
+    });
+
+  it('features a dish and stops, without the admin key', async () => {
+    const featured = await feature(0, true);
+    expect(featured.statusCode).toBe(200);
+    expect(featured.json().isFeatured).toBe(true);
+
+    expect((await feature(0, false)).json().isFeatured).toBe(false);
+  });
+
+  it('features at most 3 dishes a stall, and featuring one again is fine', async () => {
+    for (const i of [0, 1, 2]) expect((await feature(i, true)).statusCode).toBe(200);
+
+    const fourth = await feature(3, true);
+    expect(fourth.statusCode).toBe(409);
+    expect(fourth.json().message).toBe('A stall can feature up to 3 dishes');
+    expect((await feature(2, true)).statusCode).toBe(200);
+  });
+
+  it('puts featured dishes first in the stall list', async () => {
+    const list = (await app.inject({ method: 'GET', url: '/stalls' })).json();
+    expect(list.stalls[0].previewDishes.map((d: { name: string }) => d.name)).toEqual([
+      'Kopi',
+      'Milo',
+      'Teh',
+    ]);
+  });
+
+  it('returns 404 for an unknown dish, and 400 without isFeatured', async () => {
+    const unknown = await app.inject({
+      method: 'PATCH',
+      url: `/dishes/${UNKNOWN_ID}/featured`,
+      payload: { isFeatured: true },
+    });
+    expect(unknown.statusCode).toBe(404);
+    const url = `/dishes/${dishes[0]!.id}/featured`;
+    expect((await app.inject({ method: 'PATCH', url, payload: {} })).statusCode).toBe(400);
+  });
+});
+
 describe('POST /stalls/:id/dishes', () => {
   const app = buildApp({ store: fakeStore([chickenRice, laksa]), adminApiKey: ADMIN_KEY });
   afterAll(() => app.close());
@@ -277,6 +354,7 @@ describe('POST /stalls/:id/dishes', () => {
       priceCents: 600,
       isAvailable: true,
       imageUrl: null,
+      isFeatured: false,
     });
     const stall = await app.inject({ method: 'GET', url: `/stalls/${laksa.id}` });
     expect(stall.json().dishes).toHaveLength(1);

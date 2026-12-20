@@ -87,6 +87,14 @@ export function setDishAvailable(dishId: string, isAvailable: boolean): Promise<
   });
 }
 
+// Shown first on the customers' stall list (true), or not (false). menu-service
+// answers 409 when the stall already features MAX_FEATURED_DISHES.
+export function setDishFeatured(dishId: string, isFeatured: boolean): Promise<Dish> {
+  return patchJson<Dish>(`${MENU_API}/dishes/${encodeURIComponent(dishId)}/featured`, {
+    isFeatured,
+  });
+}
+
 function patchJson<T>(url: string, body: unknown): Promise<T> {
   return requestJson<T>(url, {
     method: 'PATCH',

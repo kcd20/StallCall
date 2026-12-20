@@ -232,24 +232,54 @@ describe('StallMenu', () => {
     expect(picture('Kopi')).toBeUndefined();
   });
 
-  it("uses the stall's photo as the cover, or else its first dish picture", async () => {
-    // The cover is the only picture outside a dish's card.
-    const cover = () =>
-      [...document.querySelectorAll('img')]
-        .find((img) => !img.closest('article'))
-        ?.getAttribute('src');
+  it('shows no cover photo, only the dishes’ pictures', async () => {
     const halfChicken = makeDish({ name: 'Half Chicken', imageUrl: '/images/dishes/half.jpg' });
-
     serveStall(makeStall({ imageUrl: '/images/stalls/ah-kow.jpg', dishes: [halfChicken] }));
-    const first = renderApp(`/stalls/${STALL_ID}`);
-    await screen.findByRole('article', { name: 'Half Chicken' });
-    expect(cover()).toBe('/api/menu/images/stalls/ah-kow.jpg');
-    first.unmount();
 
-    serveStall(makeStall({ imageUrl: null, dishes: [halfChicken] }));
     renderApp(`/stalls/${STALL_ID}`);
     await screen.findByRole('article', { name: 'Half Chicken' });
-    expect(cover()).toBe('/api/menu/images/dishes/half.jpg');
+
+    const pictures = [...document.querySelectorAll('img')];
+    expect(pictures.map((img) => img.closest('article')?.getAttribute('aria-label'))).toEqual([
+      'Half Chicken',
+    ]);
+  });
+
+  it("shows the stall's picks first, then the rest of the menu", async () => {
+    serveStall(
+      makeStall({
+        dishes: [
+          makeDish({ name: 'Half Chicken' }),
+          makeDish({ name: 'Steamed Chicken Rice', isFeatured: true }),
+          makeDish({ name: 'Oyster Sauce Kailan' }),
+        ],
+      }),
+    );
+
+    renderApp(`/stalls/${STALL_ID}`);
+
+    const picks = await screen.findByRole('list', { name: 'Stall’s picks' });
+    expect(
+      within(picks)
+        .getAllByRole('article')
+        .map((dish) => dish.ariaLabel),
+    ).toEqual(['Steamed Chicken Rice']);
+    const more = screen.getByRole('list', { name: 'Everything else' });
+    expect(
+      within(more)
+        .getAllByRole('article')
+        .map((dish) => dish.ariaLabel),
+    ).toEqual(['Half Chicken', 'Oyster Sauce Kailan']);
+  });
+
+  it('shows one menu when the stall has no picks', async () => {
+    serveStall(makeStall());
+
+    renderApp(`/stalls/${STALL_ID}`);
+
+    const menu = await screen.findByRole('list', { name: 'Menu' });
+    expect(within(menu).getAllByRole('article')).toHaveLength(2);
+    expect(screen.queryByRole('list', { name: 'Stall’s picks' })).not.toBeInTheDocument();
   });
 
   it('keeps the + button usable on a dish with a picture', async () => {

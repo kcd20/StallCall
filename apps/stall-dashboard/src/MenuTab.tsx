@@ -1,15 +1,18 @@
 import { useMutation, useQueryClient } from '@tanstack/react-query';
-import { setDishAvailable, type Dish, type StallDetail } from './api.ts';
+import { MAX_FEATURED_DISHES } from '@stallcall/shared';
+import { setDishAvailable, setDishFeatured, type Dish, type StallDetail } from './api.ts';
 import { formatPrice } from './money.ts';
 import { useStall } from './stall-context.ts';
 import styles from './MenuTab.module.css';
 
-// The Menu tab (screen T2 of the design): mark dishes sold out or back on.
+// The Menu tab (screen T2 of the design): mark dishes sold out or back on,
+// and pick the dishes customers see first.
 // Prices are shown but not editable here: changing what customers pay needs
 // the admin key, which the tablet doesn't have.
 export function MenuTab() {
   const { stall } = useStall();
   const soldOut = stall.dishes.filter((dish) => !dish.isAvailable).length;
+  const featured = stall.dishes.filter((dish) => dish.isFeatured).length;
 
   return (
     <section aria-labelledby="menu-title">
@@ -17,6 +20,13 @@ export function MenuTab() {
         <h2 id="menu-title">Menu</h2>
         <p>
           {stall.dishes.length} {stall.dishes.length === 1 ? 'dish' : 'dishes'} · {soldOut} sold out
+        </p>
+        <p className={styles.note}>
+          <span className={styles.star} aria-hidden="true">
+            ★
+          </span>{' '}
+          Featured: {featured} of {MAX_FEATURED_DISHES}. Customers see these first.
+          {featured >= MAX_FEATURED_DISHES && ' Unstar one to pick another.'}
         </p>
         <p className={styles.note}>Prices are set by the hawker centre’s admin.</p>
       </header>
@@ -27,7 +37,11 @@ export function MenuTab() {
         <ul className={styles.dishes}>
           {stall.dishes.map((dish) => (
             <li key={dish.id}>
-              <DishCard dish={dish} stallId={stall.id} />
+              <DishCard
+                dish={dish}
+                stallId={stall.id}
+                canFeature={dish.isFeatured || featured < MAX_FEATURED_DISHES}
+              />
             </li>
           ))}
         </ul>
@@ -36,23 +50,41 @@ export function MenuTab() {
   );
 }
 
-function DishCard({ dish, stallId }: { dish: Dish; stallId: string }) {
+function DishCard({
+  dish,
+  stallId,
+  canFeature,
+}: {
+  dish: Dish;
+  stallId: string;
+  canFeature: boolean;
+}) {
   const queryClient = useQueryClient();
+  // Show the server's answer at once, without refetching the whole stall.
+  const showSaved = (updated: Dish) =>
+    queryClient.setQueryData<StallDetail>(['stall', stallId], (stall) =>
+      stall
+        ? {
+            ...stall,
+            dishes: stall.dishes.map((d) =>
+              d.id === updated.id
+                ? { ...d, isAvailable: updated.isAvailable, isFeatured: updated.isFeatured }
+                : d,
+            ),
+          }
+        : stall,
+    );
   const toggle = useMutation({
     mutationFn: (isAvailable: boolean) => setDishAvailable(dish.id, isAvailable),
-    // Show the server's answer at once, without refetching the whole stall.
-    onSuccess: (updated) =>
-      queryClient.setQueryData<StallDetail>(['stall', stallId], (stall) =>
-        stall
-          ? {
-              ...stall,
-              dishes: stall.dishes.map((d) =>
-                d.id === updated.id ? { ...d, isAvailable: updated.isAvailable } : d,
-              ),
-            }
-          : stall,
-      ),
+    onSuccess: showSaved,
   });
+  const feature = useMutation({
+    mutationFn: (isFeatured: boolean) => setDishFeatured(dish.id, isFeatured),
+    onSuccess: showSaved,
+    // 409: another tablet featured one meanwhile; refetch to show the 3.
+    onError: () => queryClient.invalidateQueries({ queryKey: ['stall', stallId] }),
+  });
+  const failed = toggle.isError || feature.isError;
 
   return (
     <article className={styles.dish} data-available={dish.isAvailable} aria-label={dish.name}>
@@ -65,7 +97,17 @@ function DishCard({ dish, stallId }: { dish: Dish; stallId: string }) {
       <div className={styles.text}>
         <h3>{dish.name}</h3>
         <p className={styles.price}>{formatPrice(dish.priceCents)}</p>
-        {toggle.isError && (
+        <button
+          type="button"
+          aria-pressed={dish.isFeatured}
+          aria-label={`Feature ${dish.name}`}
+          className={styles.feature}
+          disabled={feature.isPending || !canFeature}
+          onClick={() => feature.mutate(!dish.isFeatured)}
+        >
+          <span aria-hidden="true">{dish.isFeatured ? '★ Featured' : '☆ Feature'}</span>
+        </button>
+        {failed && (
           <p className={styles.error} role="alert">
             Couldn’t save. Try again.
           </p>

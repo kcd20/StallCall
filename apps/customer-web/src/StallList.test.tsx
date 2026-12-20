@@ -1,7 +1,7 @@
 import { screen, within } from '@testing-library/react';
 import userEvent from '@testing-library/user-event';
 import { describe, expect, it } from 'vitest';
-import type { Stall } from './api.ts';
+import type { StallListItem as Stall } from './api.ts';
 import { jsonResponse, mockFetch, renderApp } from './test-utils.tsx';
 
 function makeStall(overrides: Partial<Stall>): Stall {
@@ -15,6 +15,8 @@ function makeStall(overrides: Partial<Stall>): Stall {
     avgPrepMinutes: 5,
     imageUrl: null,
     pausedUntil: null,
+    previewDishes: [],
+    fromPriceCents: null,
     ...overrides,
   };
 }
@@ -39,26 +41,74 @@ describe('StallList', () => {
     expect(fetch.mock.calls[0]?.[0]).toBe(STALLS_URL);
   });
 
-  it("shows each stall's photo, loading menu-service's own through the proxy", async () => {
+  it("shows a dish's photo, loading menu-service's own through the proxy", async () => {
+    const dish = (name: string, imageUrl: string | null) => ({ name, imageUrl });
     mockFetch({
       [STALLS_URL]: () =>
         jsonResponse({
           stalls: [
-            makeStall({ name: 'Ah Kow', imageUrl: '/images/stalls/ah-kow.jpg' }),
-            makeStall({ name: 'Katong', imageUrl: 'https://cdn.example.com/katong.jpg' }),
-            makeStall({ name: 'Kopi Kaki', imageUrl: null }),
+            // The first dish with a photo, not the stall front.
+            makeStall({
+              name: 'Ah Kow',
+              imageUrl: '/images/stalls/ah-kow.jpg',
+              previewDishes: [dish('Half Chicken', null), dish('Rice', '/images/dishes/rice.jpg')],
+            }),
+            makeStall({
+              name: 'Katong',
+              previewDishes: [dish('Laksa', 'https://cdn.example.com/laksa.jpg')],
+            }),
+            makeStall({ name: 'Kopi Kaki', previewDishes: [dish('Kopi', null)] }),
           ],
         }),
     });
 
     renderApp('/');
 
-    const photo = (name: string) =>
-      screen.getByRole('article', { name }).querySelector('img')?.getAttribute('src');
+    const card = (name: string) => screen.getByRole('article', { name });
+    const photo = (name: string) => card(name).querySelector('img')?.getAttribute('src');
     await screen.findByRole('article', { name: 'Ah Kow' });
-    expect(photo('Ah Kow')).toBe('/api/menu/images/stalls/ah-kow.jpg');
-    expect(photo('Katong')).toBe('https://cdn.example.com/katong.jpg');
+    expect(photo('Ah Kow')).toBe('/api/menu/images/dishes/rice.jpg');
+    expect(photo('Katong')).toBe('https://cdn.example.com/laksa.jpg');
+    // No photo: the stall's initial instead.
     expect(photo('Kopi Kaki')).toBeUndefined();
+    expect(card('Kopi Kaki')).toHaveTextContent(/^K/);
+  });
+
+  it('previews what each stall sells, and from what price', async () => {
+    mockFetch({
+      [STALLS_URL]: () =>
+        jsonResponse({
+          stalls: [
+            makeStall({
+              name: 'Ah Kow',
+              previewDishes: [
+                { name: 'Half Chicken', imageUrl: null },
+                { name: 'Steamed Chicken Rice', imageUrl: null },
+              ],
+              fromPriceCents: 450,
+            }),
+            makeStall({ name: 'Sold Out Stall' }),
+          ],
+        }),
+    });
+
+    renderApp('/');
+
+    const ahKow = await screen.findByRole('article', { name: 'Ah Kow' });
+    expect(ahKow).toHaveTextContent('from S$4.50');
+    expect(ahKow).toHaveTextContent('Half Chicken · Steamed Chicken Rice');
+    expect(screen.getByRole('article', { name: 'Sold Out Stall' })).not.toHaveTextContent('from');
+  });
+
+  it('still shows stalls from a menu-service that sends no menu preview', async () => {
+    const older: Partial<Stall> = makeStall({ name: 'Older' });
+    delete older.previewDishes;
+    delete older.fromPriceCents;
+    mockFetch({ [STALLS_URL]: () => jsonResponse({ stalls: [older] }) });
+
+    renderApp('/');
+
+    expect(await screen.findByRole('article', { name: 'Older' })).toBeInTheDocument();
   });
 
   it('shows each stall with its number, cuisine and typical wait', async () => {

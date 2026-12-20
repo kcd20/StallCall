@@ -119,6 +119,50 @@ describe('Menu tab', () => {
   });
 });
 
+describe('Menu tab: featured dishes', () => {
+  const featureButton = (name: string) => screen.findByRole('button', { name: `Feature ${name}` });
+
+  it('features a dish, without the admin key', async () => {
+    const fetch = serve(makeStall({ dishes: [RICE] }), {
+      'PATCH /api/menu/dishes/dish-rice/featured': () =>
+        jsonResponse({ ...RICE, isFeatured: true }),
+    });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/menu`);
+    expect(await screen.findByText(/Featured: 0 of 3/)).toBeInTheDocument();
+
+    await user.click(await featureButton('Steamed Chicken Rice'));
+
+    expect(bodyOf(fetch, 'PATCH')).toEqual([{ isFeatured: true }]);
+    expect(await screen.findByText(/Featured: 1 of 3/)).toBeInTheDocument();
+    expect(await featureButton('Steamed Chicken Rice')).toHaveAttribute('aria-pressed', 'true');
+  });
+
+  it('lets no more than 3 be featured, until one is unstarred', async () => {
+    const starred = ['Kopi', 'Teh', 'Milo'].map((name) =>
+      makeDish({ id: `dish-${name}`, name, isFeatured: true }),
+    );
+    serve(makeStall({ dishes: [...starred, RICE] }));
+    renderApp(`/stalls/${STALL_ID}/menu`);
+
+    expect(await screen.findByText(/Unstar one to pick another/)).toBeInTheDocument();
+    expect(await featureButton('Steamed Chicken Rice')).toBeDisabled();
+    expect(await featureButton('Kopi')).toBeEnabled();
+  });
+
+  it('says so when featuring fails', async () => {
+    serve(makeStall({ dishes: [RICE] }), {
+      'PATCH /api/menu/dishes/dish-rice/featured': () => jsonResponse({}, 409),
+    });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/menu`);
+
+    await user.click(await featureButton('Steamed Chicken Rice'));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save. Try again.');
+  });
+});
+
 describe('Settings tab', () => {
   it('closes the stall, then opens it again', async () => {
     const stall = makeStall();

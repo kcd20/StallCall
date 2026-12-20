@@ -85,6 +85,39 @@
   font: 800 22px var(--font-display);
 }
 
+/* Featured or not: a star pill under the price. */
+.feature {
+  margin-top: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  border: 2px solid var(--color-line);
+  border-radius: var(--radius-pill);
+  background: var(--color-card);
+  color: var(--color-ink-muted);
+  font: 700 15px var(--font-body);
+  cursor: pointer;
+}
+
+.feature[aria-pressed='true'] {
+  border-color: var(--color-preparing);
+  background: var(--color-preparing-soft);
+  color: var(--color-preparing-ink);
+}
+
+.feature:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.feature:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 3px;
+}
+
+.star {
+  color: var(--color-preparing);
+}
+
 .error {
   margin: 4px 0 0;
   font-weight: 700;

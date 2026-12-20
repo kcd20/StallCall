@@ -84,7 +84,7 @@ function ReviewForm({ cart }: { cart: Cart }) {
   const now = useNow(15_000);
   const inOrder = groups
     .map((group) => findStall(group.stallId))
-    .filter((stall): stall is Stall => stall !== undefined);
+    .filter((stall) => stall !== undefined);
   const closedStalls = inOrder.filter((stall) => !stall.isOpen);
   const pausedStalls = inOrder.filter((stall) => stallState(stall, now).pausedUntil !== null);
   const blocked = closedStalls.length + pausedStalls.length + unavailable.length > 0;

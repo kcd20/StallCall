@@ -41,6 +41,8 @@ model Dish {
   priceCents  Int     @map("price_cents") // SGD, integer cents
   isAvailable Boolean @default(true) @map("is_available")
   imageUrl    String? @map("image_url")
+  // Picked by the stall (up to 3) to show first on the customers' stall list.
+  isFeatured  Boolean @default(false) @map("is_featured")
 
   @@index([stallId])
   @@map("dishes")

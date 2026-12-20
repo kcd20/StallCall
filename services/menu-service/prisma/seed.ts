@@ -8,18 +8,19 @@ const stalls = [
   {
     name: 'Ah Kow Hainanese Chicken Rice',
     stallNumber: '#01-05',
-    imageUrl: '/images/stalls/ah-kow-chicken-rice.jpg',
     cuisine: 'Chicken Rice',
     avgPrepMinutes: 5,
     dishes: [
       {
         name: 'Steamed Chicken Rice',
+        isFeatured: true,
         description: 'Poached chicken, fragrant rice, chilli and ginger',
         priceCents: 550,
         imageUrl: '/images/dishes/steamed-chicken-rice.jpg',
       },
       {
         name: 'Roasted Chicken Rice',
+        isFeatured: true,
         description: 'Crispy-skin roasted chicken with rice',
         priceCents: 550,
         imageUrl: '/images/dishes/roasted-chicken-rice.jpg',
@@ -41,12 +42,12 @@ const stalls = [
   {
     name: 'Lim Brothers Char Kway Teow',
     stallNumber: '#01-17',
-    imageUrl: '/images/stalls/lim-brothers-char-kway-teow.jpg',
     cuisine: 'Char Kway Teow',
     avgPrepMinutes: 10,
     dishes: [
       {
         name: 'Char Kway Teow (Small)',
+        isFeatured: true,
         description: 'Wok-fried flat rice noodles with cockles and lap cheong',
         priceCents: 500,
         imageUrl: '/images/dishes/char-kway-teow-small.jpg',
@@ -59,6 +60,7 @@ const stalls = [
       },
       {
         name: 'Fried Carrot Cake (Black)',
+        isFeatured: true,
         description: 'Radish cake fried with sweet dark sauce',
         priceCents: 450,
         imageUrl: '/images/dishes/fried-carrot-cake-black.jpg',
@@ -68,12 +70,12 @@ const stalls = [
   {
     name: 'Katong Corner Laksa',
     stallNumber: '#01-42',
-    imageUrl: '/images/stalls/katong-corner-laksa.jpg',
     cuisine: 'Laksa',
     avgPrepMinutes: 7,
     dishes: [
       {
         name: 'Laksa',
+        isFeatured: true,
         description: 'Spicy coconut curry broth, thick bee hoon, prawns, cockles',
         priceCents: 600,
         imageUrl: '/images/dishes/laksa.jpg',
@@ -86,6 +88,7 @@ const stalls = [
       },
       {
         name: 'Mee Siam',
+        isFeatured: true,
         description: 'Rice vermicelli in tangy tamarind gravy',
         priceCents: 500,
         imageUrl: '/images/dishes/mee-siam.jpg',
@@ -101,12 +104,12 @@ const stalls = [
   {
     name: 'Kopi Kaki Drinks',
     stallNumber: '#01-88',
-    imageUrl: '/images/stalls/kopi-kaki-drinks.jpg',
     cuisine: 'Drinks',
     avgPrepMinutes: 2,
     dishes: [
       {
         name: 'Kopi',
+        isFeatured: true,
         description: 'Coffee with condensed milk',
         priceCents: 150,
         imageUrl: '/images/dishes/kopi.jpg',
@@ -125,6 +128,7 @@ const stalls = [
       },
       {
         name: 'Fresh Sugarcane Juice',
+        isFeatured: true,
         description: 'Freshly pressed, served cold',
         priceCents: 250,
         imageUrl: '/images/dishes/sugarcane-juice.jpg',

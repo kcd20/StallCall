@@ -1,5 +1,6 @@
 import { useQuery } from '@tanstack/react-query';
 import { AddButton, Button, WaitBadge } from '@stallcall/ui';
+import { useId } from 'react';
 import { useParams } from 'react-router';
 import { BackLink } from './BackLink.tsx';
 import { CartBar } from './CartBar.tsx';
@@ -53,17 +54,22 @@ function Menu({ stall }: { stall: StallDetail }) {
   const { ordersInQueue, waitMinutes } = useQueues();
   const wait = waitMinutes(stall);
   const ahead = ordersInQueue(stall.id);
-  // The stall's own photo; failing that, its first dish picture stands in.
-  const cover = stall.imageUrl ?? stall.dishes.find((dish) => dish.imageUrl)?.imageUrl ?? null;
+  // The stall's picks first, under their own heading; without any, one menu.
+  const picks = stall.dishes.filter((dish) => dish.isFeatured);
+  const rest = stall.dishes.filter((dish) => !dish.isFeatured);
+  const sections: [string, Dish[]][] = picks.length
+    ? [
+        ['Stall’s picks', picks],
+        ['Everything else', rest],
+      ]
+    : [['Menu', rest]];
 
   return (
     <>
-      <div className={styles.cover} data-photo={cover !== null}>
-        {/* alt="": decoration; the stall's name is the heading right below. */}
-        {cover && <img src={cover} alt="" />}
+      {/* The jade band of the home screen, with the stall in it. */}
+      <header className={styles.band}>
+        <span className={styles.ring} aria-hidden="true" />
         <BackLink to="/" label="Back to stalls" />
-      </div>
-      <header className={styles.header}>
         <h1 className={styles.name}>{stall.name}</h1>
         <p className={styles.meta}>
           {stall.stallNumber} · {stall.cuisine}
@@ -84,40 +90,71 @@ function Menu({ stall }: { stall: StallDetail }) {
             </span>
           )}
         </div>
-        {!takingOrders && (
-          <div className={styles.closedCard}>
-            {pausedUntil ? (
-              <>
-                <p className={styles.closedTitle}>Too busy right now</p>
-                <p>
-                  The stall has paused new orders. You can order again from{' '}
-                  {formatTime(pausedUntil)}.
-                </p>
-              </>
-            ) : (
-              <>
-                <p className={styles.closedTitle}>Not taking orders</p>
-                <p>You can look at the menu, but can’t order right now.</p>
-              </>
-            )}
-          </div>
-        )}
       </header>
+      {!takingOrders && (
+        <div className={styles.closedCard}>
+          {pausedUntil ? (
+            <>
+              <p className={styles.closedTitle}>Too busy right now</p>
+              <p>
+                The stall has paused new orders. You can order again from {formatTime(pausedUntil)}.
+              </p>
+            </>
+          ) : (
+            <>
+              <p className={styles.closedTitle}>Not taking orders</p>
+              <p>You can look at the menu, but can’t order right now.</p>
+            </>
+          )}
+        </div>
+      )}
 
       {stall.dishes.length === 0 ? (
         <p className={styles.empty}>No dishes on the menu yet.</p>
       ) : (
-        <ul className={styles.dishes} aria-label="Menu">
-          {stall.dishes.map((dish) => (
-            <li key={dish.id}>
-              <DishRow dish={dish} stall={stall} takingOrders={takingOrders} />
-            </li>
-          ))}
-        </ul>
+        sections
+          .filter(([, dishes]) => dishes.length > 0)
+          .map(([title, dishes]) => (
+            <MenuSection
+              key={title}
+              title={title}
+              dishes={dishes}
+              stall={stall}
+              takingOrders={takingOrders}
+            />
+          ))
       )}
 
       <CartBar />
     </>
+  );
+}
+
+function MenuSection({
+  title,
+  dishes,
+  stall,
+  takingOrders,
+}: {
+  title: string;
+  dishes: Dish[];
+  stall: StallDetail;
+  takingOrders: boolean;
+}) {
+  const headingId = useId();
+  return (
+    <section className={styles.section} aria-labelledby={headingId}>
+      <h2 id={headingId} className={styles.sectionTitle}>
+        {title}
+      </h2>
+      <ul className={styles.dishes} aria-labelledby={headingId}>
+        {dishes.map((dish) => (
+          <li key={dish.id}>
+            <DishRow dish={dish} stall={stall} takingOrders={takingOrders} />
+          </li>
+        ))}
+      </ul>
+    </section>
   );
 }
 
@@ -171,7 +208,7 @@ function DishRow({
   return (
     <article className={styles.dish} data-available={dish.isAvailable} aria-label={dish.name}>
       <div className={styles.dishText}>
-        <h2 className={styles.dishName}>{dish.name}</h2>
+        <h3 className={styles.dishName}>{dish.name}</h3>
         {dish.description && <p className={styles.description}>{dish.description}</p>}
         <p className={styles.price}>{formatPrice(dish.priceCents)}</p>
       </div>
@@ -202,10 +239,11 @@ function LoadingMenu() {
       <p role="status" className={styles.srOnly}>
         Loading menu…
       </p>
-      <div className={styles.cover} aria-hidden="true" />
-      <div className={styles.header} aria-hidden="true">
-        <span className={styles.bone} style={{ width: '70%', height: 30 }} />
-        <span className={styles.bone} style={{ width: '45%', height: 16 }} />
+      <div className={styles.band} aria-hidden="true">
+        <span className={styles.ring} />
+        <span className={styles.backBone} />
+        <span className={styles.bandBone} style={{ width: '70%', height: 30 }} />
+        <span className={styles.bandBone} style={{ width: '45%', height: 16 }} />
       </div>
       <div className={styles.dishes} aria-hidden="true">
         {[1, 2, 3, 4].map((n) => (
