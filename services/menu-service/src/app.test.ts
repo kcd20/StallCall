@@ -650,6 +650,23 @@ describe('CORS', () => {
     await app.close();
   });
 
+  it('lets the apps use every method a route takes', async () => {
+    const app = buildApp({ store: fakeStore([]), corsOrigins: [APP] });
+    const methods = new Set<string>();
+    app.addHook('onRoute', (route) => {
+      for (const method of [route.method].flat()) methods.add(method);
+    });
+    await app.ready();
+    methods.delete('OPTIONS'); // the preflight itself
+
+    const pre = await preflight(app, APP);
+    const allowed = String(pre.headers['access-control-allow-methods']).split(/,\s*/);
+
+    expect(methods.size).toBeGreaterThan(2);
+    expect(allowed).toEqual(expect.arrayContaining([...methods]));
+    await app.close();
+  });
+
   it('does not let other sites call', async () => {
     const app = buildApp({ store: fakeStore([]), corsOrigins: [APP] });
 

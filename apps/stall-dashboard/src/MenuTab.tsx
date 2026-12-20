@@ -1,5 +1,5 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
-import { useId } from 'react';
+import { createContext, useContext, useId, useState } from 'react';
 import { MAX_FEATURED_DISHES } from '@stallcall/shared';
 import {
   moveDish,
@@ -18,8 +18,16 @@ import styles from './MenuTab.module.css';
 // Laid out as customers see the menu: the stall's picks, then everything else.
 // Prices are shown but not editable here: changing what customers pay needs
 // the admin key, which the tablet doesn't have.
+// The dish whose last save failed, so "Couldn't save" shows on that card
+// only: one tablet, one person, one thing just tapped. Any new save clears it.
+const SaveStatus = createContext<{
+  failedDishId: string | null;
+  setFailedDishId: (dishId: string | null) => void;
+}>({ failedDishId: null, setFailedDishId: () => {} });
+
 export function MenuTab() {
   const { stall } = useStall();
+  const [failedDishId, setFailedDishId] = useState<string | null>(null);
   const soldOut = stall.dishes.filter((dish) => !dish.isAvailable).length;
   // Two lists, as customers see them: the stall's picks, then the rest.
   const picks = stall.dishes.filter((dish) => dish.isFeatured);
@@ -28,46 +36,54 @@ export function MenuTab() {
   const canFeature = picks.length < MAX_FEATURED_DISHES;
 
   return (
-    <section aria-labelledby="menu-title">
-      <header className={styles.header}>
-        <h2 id="menu-title">Menu</h2>
-        <p>
-          {stall.dishes.length} {stall.dishes.length === 1 ? 'dish' : 'dishes'} · {soldOut} sold out
-        </p>
-        <p className={styles.note}>
-          {photoDish
-            ? `Stall photo: ${photoDish.name}. Customers see it on the list of stalls.`
-            : 'No stall photo picked: customers see your first featured dish’s photo.'}
-        </p>
-        <p className={styles.note}>
-          Customers see your dishes in this order: move one with ↑ and ↓.
-        </p>
-        <p className={styles.note}>Prices are set by the hawker centre’s admin.</p>
-      </header>
+    <SaveStatus.Provider value={{ failedDishId, setFailedDishId }}>
+      <section aria-labelledby="menu-title">
+        <header className={styles.header}>
+          <h2 id="menu-title">Menu</h2>
+          <p>
+            {stall.dishes.length} {stall.dishes.length === 1 ? 'dish' : 'dishes'} · {soldOut} sold
+            out
+          </p>
+          <p className={styles.note}>
+            {photoDish
+              ? `Stall photo: ${photoDish.name}. Customers see it on the list of stalls.`
+              : 'No stall photo picked: customers see your first featured dish’s photo.'}
+          </p>
+          <p className={styles.note}>
+            Customers see your dishes in this order: move one with ↑ and ↓.
+          </p>
+          <p className={styles.note}>Prices are set by the hawker centre’s admin.</p>
+        </header>
 
-      {stall.dishes.length === 0 ? (
-        <p className={styles.empty}>No dishes on the menu yet.</p>
-      ) : (
-        <>
-          <DishList
-            title="Stall’s picks"
-            count={`${picks.length} of ${MAX_FEATURED_DISHES}`}
-            note={
-              picks.length >= MAX_FEATURED_DISHES
-                ? 'Customers see these first. Unstar one to pick another.'
-                : 'Customers see these first.'
-            }
-            empty="No picks yet: tap ☆ Feature on a dish to show it here."
-            dishes={picks}
-            stall={stall}
-            canFeature
-          />
-          {rest.length > 0 && (
-            <DishList title="Everything else" dishes={rest} stall={stall} canFeature={canFeature} />
-          )}
-        </>
-      )}
-    </section>
+        {stall.dishes.length === 0 ? (
+          <p className={styles.empty}>No dishes on the menu yet.</p>
+        ) : (
+          <>
+            <DishList
+              title="Stall’s picks"
+              count={`${picks.length} of ${MAX_FEATURED_DISHES}`}
+              note={
+                picks.length >= MAX_FEATURED_DISHES
+                  ? 'Customers see these first. Unstar one to pick another.'
+                  : 'Customers see these first.'
+              }
+              empty="No picks yet: tap ☆ Feature on a dish to show it here."
+              dishes={picks}
+              stall={stall}
+              canFeature
+            />
+            {rest.length > 0 && (
+              <DishList
+                title="Everything else"
+                dishes={rest}
+                stall={stall}
+                canFeature={canFeature}
+              />
+            )}
+          </>
+        )}
+      </section>
+    </SaveStatus.Provider>
   );
 }
 
@@ -141,6 +157,16 @@ function DishCard({
   canFeature: boolean;
 }) {
   const queryClient = useQueryClient();
+  const { failedDishId, setFailedDishId } = useContext(SaveStatus);
+  // Every change: clear the last failure first; on failure, mark this card
+  // and show what the server has now.
+  const status = {
+    onMutate: () => setFailedDishId(null),
+    onError: () => {
+      setFailedDishId(dish.id);
+      return queryClient.invalidateQueries({ queryKey: ['stall', stallId] });
+    },
+  };
   // Show the server's answer at once, without refetching the whole stall.
   const showSaved = (updated: Dish) =>
     queryClient.setQueryData<StallDetail>(['stall', stallId], (stall) =>
@@ -158,20 +184,20 @@ function DishCard({
   const toggle = useMutation({
     mutationFn: (isAvailable: boolean) => setDishAvailable(dish.id, isAvailable),
     onSuccess: showSaved,
+    ...status,
   });
   const feature = useMutation({
     mutationFn: (isFeatured: boolean) => setDishFeatured(dish.id, isFeatured),
     onSuccess: showSaved,
-    // 409: another tablet featured one meanwhile; refetch to show the 3.
-    onError: () => queryClient.invalidateQueries({ queryKey: ['stall', stallId] }),
+    // 409: another tablet featured one meanwhile; the refetch shows the 3.
+    ...status,
   });
   const move = useMutation({
     // Shared by every card, so one move finishes before the next starts.
     mutationKey: ['move-dish', stallId],
     mutationFn: (direction: 'up' | 'down') => moveDish(dish.id, direction),
     onSuccess: (stall) => queryClient.setQueryData(['stall', stallId], stall),
-    // Show the order the server has, whatever happened.
-    onError: () => queryClient.invalidateQueries({ queryKey: ['stall', stallId] }),
+    ...status,
   });
   const moving = useIsMutating({ mutationKey: ['move-dish', stallId] }) > 0;
   const photo = useMutation({
@@ -182,10 +208,10 @@ function DishCard({
       queryClient.setQueryData<StallDetail>(['stall', stallId], (stall) =>
         stall ? { ...stall, photoDishId: updated.photoDishId } : stall,
       ),
-    onError: () => queryClient.invalidateQueries({ queryKey: ['stall', stallId] }),
+    ...status,
   });
   const choosingPhoto = useIsMutating({ mutationKey: ['stall-photo', stallId] }) > 0;
-  const failed = toggle.isError || feature.isError || move.isError || photo.isError;
+  const failed = failedDishId === dish.id;
 
   return (
     <article className={styles.dish} data-available={dish.isAvailable} aria-label={dish.name}>

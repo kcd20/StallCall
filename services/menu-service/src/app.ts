@@ -64,8 +64,10 @@ export function buildApp(
     app.register(cors, {
       origin: corsOrigins,
       // The plugin allows only GET, HEAD and POST by default; the stall
-      // dashboard also PATCHes order statuses.
-      methods: ['GET', 'HEAD', 'POST', 'PATCH'],
+      // dashboard also PATCHes dishes and stalls, and PUTs the stall photo.
+      // A method missing here fails only in production, where the apps are on
+      // other origins: the test below checks every method a route uses.
+      methods: ['GET', 'HEAD', 'POST', 'PATCH', 'PUT'],
     });
 
   // Let Fastify validate requests and responses with Zod schemas.

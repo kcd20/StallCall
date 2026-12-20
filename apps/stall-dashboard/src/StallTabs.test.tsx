@@ -169,6 +169,32 @@ describe('Menu tab: featured dishes', () => {
   });
 });
 
+describe('Menu tab: saving fails', () => {
+  it('says so on the card tapped last only, and clears it on the next save', async () => {
+    serve(makeStall({ dishes: [RICE, KAILAN] }), {
+      'PATCH /api/menu/dishes/dish-rice/availability': () => jsonResponse({}, 500),
+      'PATCH /api/menu/dishes/dish-kailan/availability': [
+        () => jsonResponse({}, 500),
+        () => jsonResponse({ ...KAILAN, isAvailable: false }),
+      ],
+    });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/menu`);
+    const card = (name: string) => screen.getByRole('article', { name });
+
+    await user.click(await screen.findByRole('switch', { name: 'Steamed Chicken Rice available' }));
+    expect(await within(card('Steamed Chicken Rice')).findByRole('alert')).toBeInTheDocument();
+
+    await user.click(screen.getByRole('switch', { name: 'Oyster Sauce Kailan available' }));
+    expect(await within(card('Oyster Sauce Kailan')).findByRole('alert')).toBeInTheDocument();
+    expect(screen.getAllByRole('alert')).toHaveLength(1);
+
+    await user.click(screen.getByRole('switch', { name: 'Oyster Sauce Kailan available' }));
+    await screen.findByText('2 dishes · 1 sold out');
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument();
+  });
+});
+
 describe('Menu tab: the two lists', () => {
   it("shows the stall's picks first, then everything else, each numbered from 1", async () => {
     const kopi = makeDish({ id: 'dish-kopi', name: 'Kopi', isFeatured: true });
