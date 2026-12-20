@@ -23,6 +23,7 @@ import {
   ErrorSchema,
   HealthSchema,
   MAX_FEATURED_DISHES,
+  MoveDishBodySchema,
   StallDetailSchema,
   StallListSchema,
   StallParamsSchema,
@@ -237,6 +238,24 @@ function routes(store: MenuStore, requireAdmin: AdminCheck): FastifyPluginAsyncZ
           });
         }
         return dish;
+      },
+    );
+
+    app.post(
+      '/dishes/:id/move',
+      {
+        schema: {
+          tags: ['dishes'],
+          summary: "Move a dish one place up or down the stall's menu",
+          params: DishParamsSchema,
+          body: MoveDishBodySchema,
+          response: { 200: StallDetailSchema, 400: ErrorSchema, 404: ErrorSchema },
+        },
+      },
+      async (request, reply) => {
+        const stall = await store.moveDish(request.params.id, request.body.direction);
+        if (!stall) return reply.code(404).send(notFound('Dish not found'));
+        return stall;
       },
     );
 

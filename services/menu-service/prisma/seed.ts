@@ -155,7 +155,12 @@ try {
 
     for (const { dishes, ...stall } of stalls) {
       await tx.stall.create({
-        data: { ...stall, hawkerCentre: HAWKER_CENTRE, dishes: { create: dishes } },
+        data: {
+          ...stall,
+          hawkerCentre: HAWKER_CENTRE,
+          // On the menu in the order listed here.
+          dishes: { create: dishes.map((dish, position) => ({ ...dish, position })) },
+        },
       });
     }
   });

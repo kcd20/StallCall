@@ -55,9 +55,8 @@ function fakeStore(initial: StallDetail[]): MenuStore {
         ...menuPreview(
           stall.dishes
             .filter((dish) => dish.isAvailable)
-            .sort(
-              (a, b) => Number(b.isFeatured) - Number(a.isFeatured) || a.name.localeCompare(b.name),
-            ),
+            // A stable sort: the menu's own order within featured and not.
+            .sort((a, b) => Number(b.isFeatured) - Number(a.isFeatured)),
         ),
       })),
     getStall: async (id) => findStall(id) ?? null,
@@ -83,6 +82,17 @@ function fakeStore(initial: StallDetail[]): MenuStore {
       if (!dish) return null;
       Object.assign(dish, changes);
       return dish;
+    },
+    moveDish: async (id, direction) => {
+      const dish = findDish(id);
+      if (!dish) return null;
+      const stall = stalls.find((s) => s.dishes.includes(dish))!;
+      const from = stall.dishes.indexOf(dish);
+      const to = direction === 'up' ? from - 1 : from + 1;
+      if (to >= 0 && to < stall.dishes.length) {
+        [stall.dishes[from], stall.dishes[to]] = [stall.dishes[to]!, dish];
+      }
+      return stall;
     },
     setDishFeatured: async (id, isFeatured) => {
       const dish = findDish(id);
@@ -313,10 +323,11 @@ describe('PATCH /dishes/:id/featured', () => {
 
   it('puts featured dishes first in the stall list', async () => {
     const list = (await app.inject({ method: 'GET', url: '/stalls' })).json();
+    // Featured first, in the stall's order (Bandung isn't featured).
     expect(list.stalls[0].previewDishes.map((d: { name: string }) => d.name)).toEqual([
       'Kopi',
-      'Milo',
       'Teh',
+      'Milo',
     ]);
   });
 
@@ -329,6 +340,45 @@ describe('PATCH /dishes/:id/featured', () => {
     expect(unknown.statusCode).toBe(404);
     const url = `/dishes/${dishes[0]!.id}/featured`;
     expect((await app.inject({ method: 'PATCH', url, payload: {} })).statusCode).toBe(400);
+  });
+});
+
+describe('POST /dishes/:id/move', () => {
+  const dishes = ['Kopi', 'Teh', 'Milo'].map((name, i) => ({
+    ...chickenRiceDish,
+    id: `6f1c2a4e-0000-4000-8000-0000000000c${i}`,
+    name,
+  }));
+  const drinks = { ...laksa, id: '6f1c2a4e-0000-4000-8000-000000000004', dishes };
+  const app = buildApp({ store: fakeStore([drinks]), adminApiKey: ADMIN_KEY });
+  afterAll(() => app.close());
+  const move = (i: number, direction: string) =>
+    app.inject({ method: 'POST', url: `/dishes/${dishes[i]!.id}/move`, payload: { direction } });
+  const names = (res: { json: () => { dishes: { name: string }[] } }) =>
+    res.json().dishes.map((d) => d.name);
+
+  it('moves a dish up or down, without the admin key, and answers with the new menu', async () => {
+    const up = await move(2, 'up');
+    expect(up.statusCode).toBe(200);
+    expect(names(up)).toEqual(['Kopi', 'Milo', 'Teh']);
+
+    expect(names(await move(0, 'down'))).toEqual(['Milo', 'Kopi', 'Teh']);
+  });
+
+  it('leaves the menu alone when the dish is already first', async () => {
+    const res = await move(2, 'up'); // Milo, first after the test above
+
+    expect(names(res)).toEqual(['Milo', 'Kopi', 'Teh']);
+  });
+
+  it('returns 404 for an unknown dish, and 400 for another direction', async () => {
+    const unknown = await app.inject({
+      method: 'POST',
+      url: `/dishes/${UNKNOWN_ID}/move`,
+      payload: { direction: 'up' },
+    });
+    expect(unknown.statusCode).toBe(404);
+    expect((await move(0, 'sideways')).statusCode).toBe(400);
   });
 });
 

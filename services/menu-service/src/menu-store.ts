@@ -7,6 +7,7 @@ import { MAX_FEATURED_DISHES } from './schemas.js';
 import type {
   CreateDishBody,
   Dish,
+  MoveDishBody,
   StallDetail,
   StallListItem,
   StallSummary,
@@ -25,6 +26,8 @@ export interface MenuStore {
   updateDish(id: string, changes: UpdateDishBody): Promise<Dish | null>;
   // 'too-many': the stall already features MAX_FEATURED_DISHES other dishes.
   setDishFeatured(id: string, isFeatured: boolean): Promise<Dish | null | 'too-many'>;
+  // Swaps the dish with its neighbour; returns the stall with its menu in the new order.
+  moveDish(id: string, direction: MoveDishBody['direction']): Promise<StallDetail | null>;
 }
 
 // Prisma gives a Date; the API sends an ISO 8601 string in UTC.
@@ -63,6 +66,12 @@ const dishFields = {
   imageUrl: true,
   isFeatured: true,
 } as const;
+
+// The stall's own order; by name between dishes that share a position.
+const menuOrder = [
+  { position: 'asc' },
+  { name: 'asc' },
+] as const satisfies Prisma.DishOrderByWithRelationInput[];
 
 // Prisma error codes (https://www.prisma.io/docs/orm/reference/error-reference):
 // P2025: the row to update doesn't exist.
@@ -105,24 +114,14 @@ export function createPrismaMenuStore(db: Db): MenuStore {
             dishes: {
               where: { isAvailable: true },
               select: { name: true, imageUrl: true, priceCents: true },
-              orderBy: [{ isFeatured: 'desc' }, { name: 'asc' }],
+              orderBy: [{ isFeatured: 'desc' }, ...menuOrder],
             },
           },
           orderBy: [{ hawkerCentre: 'asc' }, { stallNumber: 'asc' }],
         })
       ).map(({ dishes, ...stall }) => ({ ...stallToApi(stall), ...menuPreview(dishes) })),
 
-    getStall: async (id) => {
-      const stall = await db.stall.findUnique({
-        where: { id },
-        select: {
-          ...stallSummaryFields,
-          // Also fetch this stall's dishes, in the same query.
-          dishes: { select: dishFields, orderBy: { name: 'asc' } },
-        },
-      });
-      return stall && stallToApi(stall);
-    },
+    getStall: (id) => findStall(db, id),
 
     updateStall: async (id, changes) => {
       const stall = await nullIfMissing(
@@ -131,8 +130,15 @@ export function createPrismaMenuStore(db: Db): MenuStore {
       return stall && stallToApi(stall);
     },
 
+    // A new dish goes at the end of the menu.
     createDish: (stallId, dish) =>
-      nullIfMissing(db.dish.create({ data: { ...dish, stallId }, select: dishFields })),
+      db.$transaction(async (tx) => {
+        const last = await tx.dish.aggregate({ where: { stallId }, _max: { position: true } });
+        const position = (last._max.position ?? -1) + 1;
+        return nullIfMissing(
+          tx.dish.create({ data: { ...dish, stallId, position }, select: dishFields }),
+        );
+      }),
 
     updateDish: (id, changes) =>
       nullIfMissing(
@@ -156,5 +162,43 @@ export function createPrismaMenuStore(db: Db): MenuStore {
         }
         return tx.dish.update({ where: { id }, data: { isFeatured }, select: dishFields });
       }),
+
+    moveDish: (id, direction) =>
+      db.$transaction(async (tx) => {
+        const dish = await tx.dish.findUnique({ where: { id }, select: { stallId: true } });
+        if (!dish) return null;
+        const menu = await tx.dish.findMany({
+          where: { stallId: dish.stallId },
+          select: { id: true, position: true },
+          orderBy: menuOrder,
+        });
+        const from = menu.findIndex((d) => d.id === id);
+        const to = direction === 'up' ? from - 1 : from + 1;
+        // Already first or last: nothing to do.
+        if (to >= 0 && to < menu.length) {
+          [menu[from], menu[to]] = [menu[to]!, menu[from]!];
+          // Number the whole menu 0, 1, 2…: also mends positions that clash.
+          await Promise.all(
+            menu.map((d, position) =>
+              d.position === position
+                ? null
+                : tx.dish.update({ where: { id: d.id }, data: { position } }),
+            ),
+          );
+        }
+        return findStall(tx, dish.stallId);
+      }),
   };
+}
+
+async function findStall(client: Db | Prisma.TransactionClient, id: string) {
+  const stall = await client.stall.findUnique({
+    where: { id },
+    select: {
+      ...stallSummaryFields,
+      // Also fetch this stall's dishes, in the same query.
+      dishes: { select: dishFields, orderBy: menuOrder },
+    },
+  });
+  return stall && stallToApi(stall);
 }

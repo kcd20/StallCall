@@ -1,12 +1,12 @@
-import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import { MAX_FEATURED_DISHES } from '@stallcall/shared';
-import { setDishAvailable, setDishFeatured, type Dish, type StallDetail } from './api.ts';
+import { moveDish, setDishAvailable, setDishFeatured, type Dish, type StallDetail } from './api.ts';
 import { formatPrice } from './money.ts';
 import { useStall } from './stall-context.ts';
 import styles from './MenuTab.module.css';
 
 // The Menu tab (screen T2 of the design): mark dishes sold out or back on,
-// and pick the dishes customers see first.
+// arrange the menu, and pick the dishes customers see first.
 // Prices are shown but not editable here: changing what customers pay needs
 // the admin key, which the tablet doesn't have.
 export function MenuTab() {
@@ -28,6 +28,9 @@ export function MenuTab() {
           Featured: {featured} of {MAX_FEATURED_DISHES}. Customers see these first.
           {featured >= MAX_FEATURED_DISHES && ' Unstar one to pick another.'}
         </p>
+        <p className={styles.note}>
+          Customers see the menu in this order: move a dish with ↑ and ↓.
+        </p>
         <p className={styles.note}>Prices are set by the hawker centre’s admin.</p>
       </header>
 
@@ -35,11 +38,13 @@ export function MenuTab() {
         <p className={styles.empty}>No dishes on the menu yet.</p>
       ) : (
         <ul className={styles.dishes}>
-          {stall.dishes.map((dish) => (
+          {stall.dishes.map((dish, index) => (
             <li key={dish.id}>
               <DishCard
                 dish={dish}
                 stallId={stall.id}
+                place={index + 1}
+                last={index === stall.dishes.length - 1}
                 canFeature={dish.isFeatured || featured < MAX_FEATURED_DISHES}
               />
             </li>
@@ -53,10 +58,14 @@ export function MenuTab() {
 function DishCard({
   dish,
   stallId,
+  place,
+  last,
   canFeature,
 }: {
   dish: Dish;
   stallId: string;
+  place: number; // 1 for the first dish on the menu
+  last: boolean;
   canFeature: boolean;
 }) {
   const queryClient = useQueryClient();
@@ -84,10 +93,38 @@ function DishCard({
     // 409: another tablet featured one meanwhile; refetch to show the 3.
     onError: () => queryClient.invalidateQueries({ queryKey: ['stall', stallId] }),
   });
-  const failed = toggle.isError || feature.isError;
+  const move = useMutation({
+    // Shared by every card, so one move finishes before the next starts.
+    mutationKey: ['move-dish', stallId],
+    mutationFn: (direction: 'up' | 'down') => moveDish(dish.id, direction),
+    onSuccess: (stall) => queryClient.setQueryData(['stall', stallId], stall),
+    // Show the order the server has, whatever happened.
+    onError: () => queryClient.invalidateQueries({ queryKey: ['stall', stallId] }),
+  });
+  const moving = useIsMutating({ mutationKey: ['move-dish', stallId] }) > 0;
+  const failed = toggle.isError || feature.isError || move.isError;
 
   return (
     <article className={styles.dish} data-available={dish.isAvailable} aria-label={dish.name}>
+      <div className={styles.order}>
+        <button
+          type="button"
+          aria-label={`Move ${dish.name} up`}
+          disabled={moving || place === 1}
+          onClick={() => move.mutate('up')}
+        >
+          <span aria-hidden="true">↑</span>
+        </button>
+        <span className={styles.place}>{place}</span>
+        <button
+          type="button"
+          aria-label={`Move ${dish.name} down`}
+          disabled={moving || last}
+          onClick={() => move.mutate('down')}
+        >
+          <span aria-hidden="true">↓</span>
+        </button>
+      </div>
       {dish.imageUrl ? (
         // alt="": the dish's name is right beside it.
         <img className={styles.photo} src={dish.imageUrl} alt="" loading="lazy" />

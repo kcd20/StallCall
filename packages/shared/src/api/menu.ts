@@ -35,7 +35,7 @@ export const DishSchema = z.object({
 });
 
 export const StallDetailSchema = StallSummarySchema.extend({
-  dishes: z.array(DishSchema),
+  dishes: z.array(DishSchema).describe('In the order the stall arranged them'),
 });
 
 // A taste of a stall's menu for the stall list, so it needn't fetch every menu.
@@ -44,7 +44,7 @@ export const StallListItemSchema = StallSummarySchema.extend({
     .array(DishSchema.pick({ name: true, imageUrl: true }))
     .max(MAX_FEATURED_DISHES)
     .describe(
-      `Up to ${MAX_FEATURED_DISHES} dishes that can be ordered now: featured first, then by name`,
+      `Up to ${MAX_FEATURED_DISHES} dishes that can be ordered now: featured first, then in the stall's order`,
     ),
   fromPriceCents: z
     .int()

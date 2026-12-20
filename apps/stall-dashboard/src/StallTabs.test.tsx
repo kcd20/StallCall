@@ -163,6 +163,53 @@ describe('Menu tab: featured dishes', () => {
   });
 });
 
+describe('Menu tab: arranging the menu', () => {
+  const TEH = makeDish({ id: 'dish-teh', name: 'Teh' });
+  const KOPI = makeDish({ id: 'dish-kopi', name: 'Kopi' });
+  const order = () => screen.getAllByRole('article').map((dish) => dish.ariaLabel);
+
+  it('moves a dish up, and shows the order menu-service saved', async () => {
+    const fetch = serve(makeStall({ dishes: [KOPI, TEH, RICE] }), {
+      'POST /api/menu/dishes/dish-rice/move': () =>
+        jsonResponse(makeStall({ dishes: [KOPI, RICE, TEH] })),
+    });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/menu`);
+
+    await user.click(await screen.findByRole('button', { name: 'Move Steamed Chicken Rice up' }));
+
+    expect(bodyOf(fetch, 'POST')).toEqual([{ direction: 'up' }]);
+    await screen.findByRole('button', { name: 'Move Teh down' });
+    expect(order()).toEqual(['Kopi', 'Steamed Chicken Rice', 'Teh']);
+    // No Authorization header: the tablet has no key, and doesn't need one.
+    const [, init] = fetch.mock.calls.find(([, i]) => i?.method === 'POST')!;
+    expect(new Headers(init?.headers).has('Authorization')).toBe(false);
+  });
+
+  it("can't move the first dish up or the last one down", async () => {
+    serve(makeStall({ dishes: [KOPI, TEH] }));
+    renderApp(`/stalls/${STALL_ID}/menu`);
+
+    expect(await screen.findByRole('button', { name: 'Move Kopi up' })).toBeDisabled();
+    expect(screen.getByRole('button', { name: 'Move Kopi down' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Move Teh up' })).toBeEnabled();
+    expect(screen.getByRole('button', { name: 'Move Teh down' })).toBeDisabled();
+  });
+
+  it('says so when moving fails, and keeps the order', async () => {
+    serve(makeStall({ dishes: [KOPI, TEH] }), {
+      'POST /api/menu/dishes/dish-teh/move': () => jsonResponse({}, 500),
+    });
+    const user = userEvent.setup();
+    renderApp(`/stalls/${STALL_ID}/menu`);
+
+    await user.click(await screen.findByRole('button', { name: 'Move Teh up' }));
+
+    expect(await screen.findByRole('alert')).toHaveTextContent('Couldn’t save. Try again.');
+    expect(order()).toEqual(['Kopi', 'Teh']);
+  });
+});
+
 describe('Settings tab', () => {
   it('closes the stall, then opens it again', async () => {
     const stall = makeStall();

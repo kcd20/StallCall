@@ -24,6 +24,14 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
     return db.stall.create({ data: { name, stallNumber, hawkerCentre, cuisine: 'Chinese' } });
   }
 
+  const newDish = (name: string) => ({
+    name,
+    description: '',
+    priceCents: 450,
+    isAvailable: true,
+    imageUrl: null,
+  });
+
   function addDish(stallId: string, name: string, priceCents = 450) {
     return db.dish.create({ data: { stallId, name, priceCents } });
   }
@@ -88,7 +96,7 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
   });
 
   describe('getStall', () => {
-    it('returns the stall with only its own dishes, sorted by name', async () => {
+    it('returns the stall with only its own dishes, by name where their places tie', async () => {
       const stall = await addStall('Maxwell Food Centre', '#01-02');
       const other = await addStall('Maxwell Food Centre', '#01-10', 'Lim Brothers');
       await addDish(stall.id, 'Roasted Chicken Rice', 500);
@@ -189,6 +197,43 @@ describe.skipIf(!hasTestDb)('Prisma menu store (Postgres)', () => {
 
     it('returns null for a dish that does not exist', async () => {
       expect(await store.updateDish(crypto.randomUUID(), { isAvailable: false })).toBeNull();
+    });
+  });
+
+  describe('moveDish', () => {
+    it('swaps the dish with its neighbour, and the stall list follows', async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+      const other = await addStall('Maxwell Food Centre', '#01-03');
+      const kopi = await store.createDish(stall.id, newDish('Kopi'));
+      await store.createDish(stall.id, newDish('Teh'));
+      const milo = await store.createDish(stall.id, newDish('Milo'));
+      await store.createDish(other.id, newDish('Elsewhere'));
+      const names = (detail: { dishes: { name: string }[] } | null) =>
+        detail?.dishes.map((d) => d.name);
+
+      expect(names(await store.moveDish(milo!.id, 'up'))).toEqual(['Kopi', 'Milo', 'Teh']);
+      expect(names(await store.moveDish(kopi!.id, 'down'))).toEqual(['Milo', 'Kopi', 'Teh']);
+      // Already first: unchanged.
+      expect(names(await store.moveDish(milo!.id, 'up'))).toEqual(['Milo', 'Kopi', 'Teh']);
+
+      const [listed] = await store.listStalls();
+      expect(listed?.previewDishes.map((d) => d.name)).toEqual(['Milo', 'Kopi', 'Teh']);
+      expect(names(await store.getStall(other.id))).toEqual(['Elsewhere']);
+    });
+
+    it('mends positions that clash', async () => {
+      const stall = await addStall('Maxwell Food Centre', '#01-02');
+      // All at position 0, as after the migration on a menu with no order yet.
+      for (const name of ['Apple', 'Banana', 'Cherry']) await addDish(stall.id, name);
+      const cherry = (await store.getStall(stall.id))!.dishes[2]!;
+
+      const moved = await store.moveDish(cherry.id, 'up');
+
+      expect(moved?.dishes.map((d) => d.name)).toEqual(['Apple', 'Cherry', 'Banana']);
+    });
+
+    it('returns null for a dish that does not exist', async () => {
+      expect(await store.moveDish(crypto.randomUUID(), 'up')).toBeNull();
     });
   });
 

@@ -53,6 +53,42 @@
   box-shadow: var(--shadow-hard);
 }
 
+/* The dish's place on the menu, between the buttons that move it. */
+.order {
+  flex: none;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  margin-left: -4px;
+}
+
+.order button {
+  width: 44px;
+  height: 40px;
+  border: 2px solid var(--color-line);
+  border-radius: 12px;
+  background: var(--color-card);
+  color: var(--color-ink);
+  font: 800 20px/1 var(--font-body);
+  cursor: pointer;
+}
+
+.order button:disabled {
+  opacity: 0.3;
+  cursor: default;
+}
+
+.order button:focus-visible {
+  outline: 3px solid var(--color-accent);
+  outline-offset: 2px;
+}
+
+.place {
+  font: 800 16px var(--font-display);
+  color: var(--color-ink-muted);
+}
+
 .photo {
   width: 64px;
   height: 64px;

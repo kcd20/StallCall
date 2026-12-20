@@ -67,6 +67,11 @@ export const UpdateDishFeaturedBodySchema = z.object({
   isFeatured: z.boolean(),
 });
 
+// One place earlier or later on the menu: also from the stall's tablet.
+export const MoveDishBodySchema = z.object({
+  direction: z.enum(['up', 'down']).describe('up: one place earlier; down: one place later'),
+});
+
 export const CreateDishBodySchema = z.object({
   name: z.string().trim().min(1).max(100),
   description: z.string().trim().max(500).default(''),
@@ -89,4 +94,5 @@ export type UpdateStallBody = z.infer<typeof UpdateStallBodySchema>;
 export type CreateDishBody = z.output<typeof CreateDishBodySchema>;
 export type UpdateDishBody = z.infer<typeof UpdateDishBodySchema>;
 export type UpdateDishAvailabilityBody = z.infer<typeof UpdateDishAvailabilityBodySchema>;
+export type MoveDishBody = z.infer<typeof MoveDishBodySchema>;
 export type UpdateDishFeaturedBody = z.infer<typeof UpdateDishFeaturedBodySchema>;

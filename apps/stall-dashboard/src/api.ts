@@ -55,7 +55,12 @@ export async function fetchStalls(): Promise<Stall[]> {
 
 // The stall with its dishes (for the Menu tab).
 export async function fetchStall(id: string): Promise<StallDetail> {
-  const stall = await requestJson<StallDetail>(`${MENU_API}/stalls/${encodeURIComponent(id)}`);
+  return withImageUrls(
+    await requestJson<StallDetail>(`${MENU_API}/stalls/${encodeURIComponent(id)}`),
+  );
+}
+
+function withImageUrls(stall: StallDetail): StallDetail {
   return {
     ...stall,
     dishes: stall.dishes.map((dish) => ({ ...dish, imageUrl: resolveImageUrl(dish.imageUrl) })),
@@ -93,6 +98,18 @@ export function setDishFeatured(dishId: string, isFeatured: boolean): Promise<Di
   return patchJson<Dish>(`${MENU_API}/dishes/${encodeURIComponent(dishId)}/featured`, {
     isFeatured,
   });
+}
+
+// One place earlier (up) or later (down) on the menu customers see. Answers
+// with the stall's whole menu in its new order.
+export async function moveDish(dishId: string, direction: 'up' | 'down'): Promise<StallDetail> {
+  return withImageUrls(
+    await requestJson<StallDetail>(`${MENU_API}/dishes/${encodeURIComponent(dishId)}/move`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ direction }),
+    }),
+  );
 }
 
 function patchJson<T>(url: string, body: unknown): Promise<T> {

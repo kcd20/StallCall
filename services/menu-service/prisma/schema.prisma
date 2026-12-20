@@ -40,6 +40,8 @@ model Dish {
   imageUrl    String? @map("image_url")
   // Picked by the stall (up to 3) to show first on the customers' stall list.
   isFeatured  Boolean @default(false) @map("is_featured")
+  // Where the stall put it on its menu: 0 first. Customers see dishes in this order.
+  position    Int     @default(0)
 
   @@index([stallId])
   @@map("dishes")
