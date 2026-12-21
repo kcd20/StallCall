@@ -59,12 +59,12 @@ function fakeStore(): OrderStore {
       return checkout ? withOrders(checkout) : null;
     },
     getOrder: async (id) => orders.find((order) => order.id === id) ?? null,
-    listStallOrders: async (stallId, status, since) =>
+    listStallOrders: async (stallId, statuses, since) =>
       orders
         .filter(
           (order) =>
             order.stallId === stallId &&
-            (!status || order.status === status) &&
+            (!statuses || statuses.includes(order.status)) &&
             (!since || Date.parse(order.createdAt) >= since.getTime()),
         )
         .reverse(), // newest first: later orders were pushed later
@@ -251,34 +251,74 @@ describe('GET /orders/:id', () => {
 
 describe('GET /stalls/:stallId/orders', () => {
   const OTHER_STALL = '6f1c2a4e-0000-4000-8000-000000000002';
-  const store = fakeStore();
-  const app = buildApp({ menu: fakeMenu(), store, events: fakeEvents() });
-  afterAll(() => app.close());
+  const apps: App[] = [];
+  afterAll(() => Promise.all(apps.map((app) => app.close())));
+
+  function setup() {
+    const store = fakeStore();
+    const app = buildApp({ menu: fakeMenu(), store, events: fakeEvents() });
+    apps.push(app);
+    const list = async (query = '') => {
+      const res = await app.inject({ method: 'GET', url: `/stalls/${STALL_ID}/orders${query}` });
+      expect(res.statusCode).toBe(200);
+      return (res.json().orders as Order[]).map((o) => o.id);
+    };
+    // A paid order at `stallId`, moved along to `status` the way a stall would.
+    async function orderAt(status: string, stallId = STALL_ID) {
+      const order = await placeOrder(app, { stallId });
+      if (status === 'PENDING_PAYMENT') return order;
+      await markPaid(store, order.id);
+      const path: Record<string, string[]> = {
+        RECEIVED: [],
+        PREPARING: ['PREPARING'],
+        READY: ['PREPARING', 'READY'],
+        COLLECTED: ['PREPARING', 'READY', 'COLLECTED'],
+        CANCELLED: ['CANCELLED'],
+      };
+      for (const next of path[status]!) {
+        expect((await setStatus(app, order.id, next)).statusCode).toBe(200);
+      }
+      return order;
+    }
+    return { list, orderAt };
+  }
 
   it("lists only that stall's orders, newest first", async () => {
-    const first = await placeOrder(app);
-    await placeOrder(app, { stallId: OTHER_STALL });
-    const second = await placeOrder(app);
+    const { list, orderAt } = setup();
+    const first = await orderAt('RECEIVED');
+    await orderAt('RECEIVED', OTHER_STALL);
+    const second = await orderAt('RECEIVED');
 
-    const res = await app.inject({ method: 'GET', url: `/stalls/${STALL_ID}/orders` });
-
-    expect(res.statusCode).toBe(200);
-    expect(res.json().orders.map((o: Order) => o.id)).toEqual([second.id, first.id]);
+    expect(await list()).toEqual([second.id, first.id]);
   });
 
-  it('filters by status', async () => {
-    const received = await placeOrder(app);
-    await markPaid(store, received.id);
+  it('shows only active orders: paid, and not yet collected', async () => {
+    const { list, orderAt } = setup();
+    await orderAt('PENDING_PAYMENT');
+    const received = await orderAt('RECEIVED');
+    const preparing = await orderAt('PREPARING');
+    const ready = await orderAt('READY');
+    await orderAt('COLLECTED');
+    await orderAt('CANCELLED');
 
-    const res = await app.inject({
-      method: 'GET',
-      url: `/stalls/${STALL_ID}/orders?status=RECEIVED`,
-    });
+    expect(await list()).toEqual([ready.id, preparing.id, received.id]);
+  });
 
-    expect(res.json().orders.map((o: Order) => o.id)).toEqual([received.id]);
+  it('filters by one status instead, including finished ones', async () => {
+    const { list, orderAt } = setup();
+    const received = await orderAt('RECEIVED');
+    const collected = await orderAt('COLLECTED');
+    const unpaid = await orderAt('PENDING_PAYMENT');
+
+    expect(await list('?status=RECEIVED')).toEqual([received.id]);
+    expect(await list('?status=COLLECTED')).toEqual([collected.id]);
+    expect(await list('?status=PENDING_PAYMENT')).toEqual([unpaid.id]);
   });
 
   it('returns 400 for a status that does not exist', async () => {
+    const store = fakeStore();
+    const app = buildApp({ menu: fakeMenu(), store, events: fakeEvents() });
+    apps.push(app);
     const res = await app.inject({
       method: 'GET',
       url: `/stalls/${STALL_ID}/orders?status=COOKING`,
@@ -489,7 +529,10 @@ describe('POST /checkouts', () => {
     const body = (await checkout(validCheckout)).json() as Checkout;
     const laksaOrder = body.orders.find((o) => o.stallId === LAKSA_STALL)!;
 
-    const list = await app.inject({ method: 'GET', url: `/stalls/${LAKSA_STALL}/orders` });
+    const list = await app.inject({
+      method: 'GET',
+      url: `/stalls/${LAKSA_STALL}/orders?status=PENDING_PAYMENT`,
+    });
     const one = await app.inject({ method: 'GET', url: `/orders/${laksaOrder.id}` });
 
     expect(list.json().orders.map((o: Order) => o.id)).toContain(laksaOrder.id);
@@ -822,7 +865,13 @@ describe('POST /checkouts checks the menu', () => {
     const app = buildApp({ menu, store, events: fakeEvents() });
     const place = (payload: object) => app.inject({ method: 'POST', url: '/checkouts', payload });
     const savedOrders = async () =>
-      (await app.inject({ method: 'GET', url: `/stalls/${STALL_ID}/orders` })).json().orders;
+      // New orders are unpaid, so not on the board: ask for them by status.
+      (
+        await app.inject({
+          method: 'GET',
+          url: `/stalls/${STALL_ID}/orders?status=PENDING_PAYMENT`,
+        })
+      ).json().orders;
     return { app, menu, place, savedOrders };
   }
 
@@ -935,12 +984,13 @@ describe("a stall's board shows recent orders only", () => {
     vi.useRealTimers();
   });
 
-  // Places an order `hoursAgo` hours in the past, by moving only the clock.
-  async function placeHoursAgo(app: App, hoursAgo: number) {
+  // A paid order placed `hoursAgo` hours in the past, by moving only the clock.
+  async function paidHoursAgo(app: App, store: OrderStore, hoursAgo: number) {
     vi.useFakeTimers({ toFake: ['Date'] });
     vi.setSystemTime(Date.now() - hoursAgo * 60 * 60_000);
     const order = await placeOrder(app);
     vi.useRealTimers();
+    await markPaid(store, order.id);
     return order;
   }
 
@@ -949,10 +999,11 @@ describe("a stall's board shows recent orders only", () => {
       .orders as Order[];
 
   it('leaves out orders placed more than 3 hours ago, but keeps them', async () => {
-    const app = buildApp({ menu: fakeMenu(), store: fakeStore(), events: fakeEvents() });
-    const yesterday = await placeHoursAgo(app, 20);
-    const earlier = await placeHoursAgo(app, 2);
-    const now = await placeOrder(app);
+    const store = fakeStore();
+    const app = buildApp({ menu: fakeMenu(), store, events: fakeEvents() });
+    const yesterday = await paidHoursAgo(app, store, 20);
+    const earlier = await paidHoursAgo(app, store, 2);
+    const now = await paidHoursAgo(app, store, 0);
 
     expect((await board(app)).map((o) => o.id)).toEqual([now.id, earlier.id]);
     // Only off the board: the order itself still exists.
@@ -962,14 +1013,10 @@ describe("a stall's board shows recent orders only", () => {
   });
 
   it('looks back as far as configured', async () => {
-    const app = buildApp({
-      menu: fakeMenu(),
-      store: fakeStore(),
-      events: fakeEvents(),
-      boardWindowHours: 1,
-    });
-    await placeHoursAgo(app, 2);
-    const now = await placeOrder(app);
+    const store = fakeStore();
+    const app = buildApp({ menu: fakeMenu(), store, events: fakeEvents(), boardWindowHours: 1 });
+    await paidHoursAgo(app, store, 2);
+    const now = await paidHoursAgo(app, store, 0);
 
     expect((await board(app)).map((o) => o.id)).toEqual([now.id]);
     await app.close();

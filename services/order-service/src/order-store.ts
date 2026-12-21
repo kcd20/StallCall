@@ -40,9 +40,13 @@ export interface OrderStore {
   getCheckout(id: string): Promise<Checkout | null>;
   // null when no order has this id.
   getOrder(id: string): Promise<Order | null>;
-  // Newest first; all statuses when `status` is undefined. Only orders placed
-  // at or after `since`, when given.
-  listStallOrders(stallId: string, status?: OrderStatus, since?: Date): Promise<Order[]>;
+  // Newest first; only orders with one of `statuses`, or all statuses when
+  // undefined. Only orders placed at or after `since`, when given.
+  listStallOrders(
+    stallId: string,
+    statuses?: readonly OrderStatus[],
+    since?: Date,
+  ): Promise<Order[]>;
   // Changes the status only if it is still `from`. Returns null when it
   // isn't (someone else changed it first) or the order doesn't exist.
   // Cancelling a paid order also requests its refund, in the same transaction.
@@ -220,12 +224,12 @@ export function createPrismaOrderStore(db: Db): OrderStore {
       return row ? toApi(row) : null;
     },
 
-    async listStallOrders(stallId, status, since) {
+    async listStallOrders(stallId, statuses, since) {
       const rows = await db.order.findMany({
         // Only filter by status or age when asked to.
         where: {
           stallId,
-          ...(status ? { status } : {}),
+          ...(statuses ? { status: { in: [...statuses] } } : {}),
           ...(since ? { createdAt: { gte: since } } : {}),
         },
         select: orderFields,

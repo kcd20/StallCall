@@ -34,7 +34,9 @@ export const StallOrdersParamsSchema = z.object({
 });
 
 export const StallOrdersQuerySchema = z.object({
-  status: OrderStatusSchema.optional().describe('Only orders with this status'),
+  status: OrderStatusSchema.optional().describe(
+    'Only orders with this status, instead of the active ones',
+  ),
 });
 
 export const OrderParamsSchema = z.object({

@@ -21,6 +21,10 @@ const NEXT_STATUSES: Record<OrderStatus, readonly OrderStatus[]> = {
   CANCELLED: [],
 };
 
+// What a stall's board shows: paid and not yet collected. Unpaid orders
+// aren't for the kitchen yet; collected and cancelled ones are done.
+export const BOARD_STATUSES: readonly OrderStatus[] = ['RECEIVED', 'PREPARING', 'READY'];
+
 export function allowedNextStatuses(from: OrderStatus): readonly OrderStatus[] {
   return NEXT_STATUSES[from];
 }

@@ -12,7 +12,7 @@ import type { OrderStatusChanged } from '@stallcall/shared';
 import { announce as announceEvents, orderStatusChanged, type EventPublisher } from './events.js';
 import { priceOrders } from './menu-check.js';
 import { MenuServiceError, type MenuClient } from './menu-client.js';
-import { checkTransition } from './order-status.js';
+import { BOARD_STATUSES, checkTransition } from './order-status.js';
 import type { OrderStore } from './order-store.js';
 import {
   CheckoutParamsSchema,
@@ -213,10 +213,12 @@ function routes({
       {
         schema: {
           tags: ['orders'],
-          summary: "A stall's recent orders, newest first, optionally filtered by status",
+          summary: "A stall's board: its active orders, newest first",
           description:
-            'Only orders placed in the last few hours (BOARD_WINDOW_HOURS, default 3): this is ' +
-            "what a stall's board shows. Older ones still exist and can be fetched one by one.",
+            "What a stall's board shows: orders that are paid and not yet collected (RECEIVED, " +
+            'PREPARING, READY), placed in the last few hours (BOARD_WINDOW_HOURS, default 3). ' +
+            'Pass status for orders with that one status instead, such as COLLECTED. Older ' +
+            'orders still exist and can be fetched one by one.',
           params: StallOrdersParamsSchema,
           querystring: StallOrdersQuerySchema,
           response: { 200: OrderListSchema, 400: ErrorSchema },
@@ -225,7 +227,7 @@ function routes({
       async (request) => ({
         orders: await store.listStallOrders(
           request.params.stallId,
-          request.query.status,
+          request.query.status ? [request.query.status] : BOARD_STATUSES,
           boardWindowStart(),
         ),
       }),

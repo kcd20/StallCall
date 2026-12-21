@@ -130,7 +130,8 @@ function patchJson<T>(url: string, body: unknown): Promise<T> {
   });
 }
 
-// Every order for the stall, newest first.
+// The stall's active orders (paid, not yet collected), newest first: what the
+// board shows.
 export async function fetchStallOrders(stallId: string): Promise<Order[]> {
   const body = await requestJson<{ orders: Order[] }>(
     `${ORDER_API}/stalls/${encodeURIComponent(stallId)}/orders`,

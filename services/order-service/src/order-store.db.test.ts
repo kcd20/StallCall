@@ -139,8 +139,21 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
       const all = await store.listStallOrders(STALL);
       expect(all.map((o) => o.id)).toEqual([newer.id, older.id]);
 
-      const received = await store.listStallOrders(STALL, 'RECEIVED');
+      const received = await store.listStallOrders(STALL, ['RECEIVED']);
       expect(received.map((o) => o.id)).toEqual([newer.id]);
+    });
+
+    it('lists orders with any of several statuses', async () => {
+      const unpaid = await placeOrder();
+      const received = await placeOrder();
+      await store.updateStatus(received.id, 'PENDING_PAYMENT', 'RECEIVED');
+      const cancelled = await placeOrder();
+      await store.updateStatus(cancelled.id, 'PENDING_PAYMENT', 'CANCELLED');
+
+      const some = await store.listStallOrders(STALL, ['RECEIVED', 'CANCELLED']);
+      expect(some.map((o) => o.id)).toEqual([cancelled.id, received.id]);
+      expect(some.map((o) => o.id)).not.toContain(unpaid.id);
+      expect(await store.listStallOrders(STALL, [])).toEqual([]);
     });
   });
 
@@ -200,7 +213,7 @@ describe.skipIf(!hasTestDb)('Prisma order store (Postgres)', () => {
 
       const all = await store.listStallOrders(STALL, undefined, threeHoursAgo);
       expect(all.map((o) => o.id)).toEqual([recent.id]);
-      const pending = await store.listStallOrders(STALL, 'PENDING_PAYMENT', threeHoursAgo);
+      const pending = await store.listStallOrders(STALL, ['PENDING_PAYMENT'], threeHoursAgo);
       expect(pending.map((o) => o.id)).toEqual([recent.id]);
       // Without a cutoff, both.
       expect((await store.listStallOrders(STALL)).map((o) => o.id)).toEqual([recent.id, old.id]);
