@@ -54,6 +54,7 @@ photo, and what's sold out. **Settings** opens or closes the stall, pauses new o
 
 ## Contents
 
+- [Use cases](#use-cases)
 - [Architecture](#architecture)
 - [Domain model](#domain-model)
 - [Order lifecycle](#order-lifecycle)
@@ -64,6 +65,56 @@ photo, and what's sold out. **Settings** opens or closes the stall, pauses new o
 - [Running it locally](#running-it-locally)
 - [Project layout](#project-layout)
 - [Known limitations and next steps](#known-limitations-and-next-steps)
+
+## Use cases
+
+Three kinds of people use StallCall, and two outside parties act on it. Customers use the phone
+app and stalls use the tablet dashboard; the admin has no screen, only an API that needs the
+admin key.
+
+```mermaid
+flowchart LR
+  CUSTOMER["Customer<br/>phone"]
+  STALL["Stall owner<br/>tablet"]
+  ADMIN["Admin<br/>API with the admin key"]
+
+  subgraph SC["StallCall"]
+    direction TB
+    UC1(["Browse stalls, menus<br/>and wait times"])
+    UC2(["Order from several stalls<br/>in one checkout"])
+    UC3(["Pay for a checkout"])
+    UC4(["Track orders live"])
+    UC5(["Run the live order board:<br/>start, ready, collected"])
+    UC6(["Cancel a new order"])
+    UC7(["Refund a paid order"])
+    UC8(["Manage the menu:<br/>sold out, featured,<br/>order, stall photo"])
+    UC9(["Open or close,<br/>pause orders,<br/>set prep time"])
+    UC10(["Change prices, add dishes"])
+    UC11(["Expire unpaid checkouts"])
+  end
+
+  PROVIDER["Payment provider<br/>mock now, Stripe later"]
+  CLOCK["Clock"]
+
+  CUSTOMER --- UC1 & UC2 & UC3 & UC4
+  STALL --- UC5 & UC6 & UC8 & UC9
+  ADMIN --- UC10
+  UC3 --- PROVIDER
+  UC7 --- PROVIDER
+  UC11 --- CLOCK
+  UC6 -. "«include» when it was paid" .-> UC7
+
+  classDef actor fill:none,stroke-dasharray:4 3
+  class CUSTOMER,STALL,ADMIN,PROVIDER,CLOCK actor
+```
+
+- **Paying** is the one use case that spans every service: the checkout is priced from the menu,
+  paid through the provider, and the paid orders reach each stall's board live
+  ([flow 1](#1-ordering-and-paying)).
+- **Cancelling** a paid order always refunds it, once, automatically
+  ([flow 4](#4-a-stall-cancels-a-paid-order)). Nobody refunds by hand.
+- **Expiring** is done by the clock, not a person: a checkout left unpaid past its deadline has
+  its orders cancelled ([flow 3](#3-a-checkout-nobody-pays-for)).
 
 ## Architecture
 
@@ -125,6 +176,51 @@ flowchart TB
   build on both sides instead of showing up as a blank on screen.
 
 ## Domain model
+
+### Bounded contexts
+
+Each service is one bounded context with its own words for things: to Menu a dish has a price
+that can change; to Ordering an order item has the price it was bought at. The arrows point from
+upstream (whoever defines the contract) to downstream (whoever uses it).
+
+```mermaid
+flowchart LR
+  subgraph CORE["Core domain"]
+    ORDER["Ordering<br/>order-service<br/>checkout, order,<br/>order number, status,<br/>queue, refund owed"]
+  end
+  subgraph SUPPORTING["Supporting"]
+    MENU["Menu<br/>menu-service<br/>stall, dish, price, sold out,<br/>open, paused, prep time"]
+  end
+  subgraph GENERIC["Generic: could be bought in"]
+    PAY["Payment<br/>payment-service<br/>payment, refund, provider"]
+    LIVE["Live updates<br/>notification-service<br/>stream, topic,<br/>order change"]
+  end
+  PROVIDER["Payment provider<br/>mock now, Stripe later"]
+
+  MENU -- "REST, open host service:<br/>dishes and prices at checkout" --> ORDER
+  ORDER -- "REST: a checkout's total" --> PAY
+  PAY -- "events: PaymentSucceeded,<br/>RefundSucceeded" --> ORDER
+  ORDER -- "event: RefundRequested" --> PAY
+  ORDER -- "event: OrderStatusChanged<br/>(conformist)" --> LIVE
+  PAY -- "anticorruption layer:<br/>the PaymentProvider interface" --- PROVIDER
+```
+
+- **Ordering is the core domain:** the multi-stall checkout and the kitchen workflow are what
+  StallCall is for. Menu supports it; payments and live updates are generic problems that could be
+  handed to a product (Stripe, a push service) without changing the core.
+- **Published language.** Every REST body and event is a Zod schema in `@stallcall/shared`. It
+  holds only these contracts, never domain logic, so the contexts share words, not code.
+- **Ordering copies from the menu instead of pointing at it.** It asks menu-service for each dish
+  and copies the name and price into the order item, so a later price change never alters an
+  order.
+- **Ordering and Payment are partners, each upstream for part of the flow.** Payment asks
+  Ordering what a checkout costs; Ordering learns from Payment's events that it was paid or
+  refunded. Neither reads the other's database.
+- **The payment provider sits behind an anticorruption layer.** `PaymentProvider` speaks
+  StallCall's terms (create, refund, webhook), so swapping the mock for Stripe touches only one
+  class ([payment-service internals](#payment-service-internals)).
+
+### Entities
 
 Each service owns its own entities. References across services are ids only (dashed lines),
 never foreign keys, and an order item copies the dish's name and price when ordered, so later
@@ -625,6 +721,52 @@ flowchart LR
 - **Free-tier details:** services sleep after 15 minutes. The apps call every service's `/wake`
   at once when they open. It's the same check as `/health`, which ad blockers' EasyPrivacy list
   blocks for every `onrender.com` address.
+
+### Where it runs
+
+Every arrow is HTTPS unless its box says otherwise. Deploys reach Render as shown above.
+
+```mermaid
+flowchart LR
+  BROWSERS["Browsers<br/>customer's phone,<br/>stall's tablet"]
+
+  subgraph CF["Cloudflare Workers · global edge"]
+    CWA["customer app<br/>static files + _headers"]
+    SDA["stall dashboard<br/>static files + _headers"]
+  end
+
+  subgraph RENDER["Render · Singapore · free Docker web services"]
+    MENU["menu-service"]
+    ORDER["order-service"]
+    PAY["payment-service"]
+    NOTIFY["notification-service"]
+  end
+
+  NEON[("Neon Postgres<br/>Singapore · TLS<br/>schemas: menu,<br/>orders, payments")]
+  AMQP{{"CloudAMQP<br/>RabbitMQ · AMQPS"}}
+
+  BROWSERS -- "load the apps" --> CWA & SDA
+  BROWSERS -- "REST" --> MENU & ORDER & PAY
+  BROWSERS -- "live updates (SSE)" --> NOTIFY
+  ORDER -- "prices" --> MENU
+  PAY -- "checkout total" --> ORDER
+  MENU & ORDER & PAY --> NEON
+  ORDER & PAY & NOTIFY --> AMQP
+```
+
+| Node                       | Runs                                 | Talks to                                   |
+| -------------------------- | ------------------------------------ | ------------------------------------------ |
+| Cloudflare Workers         | The two apps as static files         | Nothing: browsers call the services        |
+| Render, one per service    | A Docker image built from the repo   | Neon, CloudAMQP, and each other over HTTPS |
+| Neon                       | One Postgres database, a schema each | Only menu-, order- and payment-service     |
+| CloudAMQP                  | The `stallcall.events` exchange      | order-, payment- and notification-service  |
+
+- **Everything the browser loads is HTTPS**, and the services are reached on their public
+  `onrender.com` addresses: free hosting has no private network, so service-to-service calls are
+  HTTPS too.
+- **Two gates in the browser:** the services' CORS allowlist decides which sites may call them,
+  and the apps' Content-Security-Policy decides which services the apps may call.
+- **One region** (Singapore) for the services and the database, close to the hawker centres.
 
 ## Running it locally
 
