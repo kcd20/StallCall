@@ -21,13 +21,20 @@ move it along with **Start → Mark ready**, and the customer's tracker updates 
 
 ## Screenshots
 
-**Customer app** (phone): pick dishes, pay, then follow the order until it's ready to collect.
+**Customer app** (phone): choose a stall, pick dishes, pay, then follow the order until it's
+ready to collect.
 
-![Customer app: a stall's menu, the payment screen, and the order tracker showing Ready](docs/images/customer.png)
+![Customer app: the list of stalls, a stall's menu, the payment screen, and the order tracker showing Ready](docs/images/customer.png)
 
 **Stall dashboard** (tablet): new, preparing and ready orders, updated live.
 
 ![Stall dashboard: orders in New, Preparing and Ready columns](docs/images/stall-board.png)
+
+The **Menu** tab sets what customers see: the stall's picks, the order of the dishes, the stall
+photo, and what's sold out. **Settings** opens or closes the stall, pauses new orders for 15 or
+30 minutes, and sets the prep time behind the wait customers see.
+
+![Stall dashboard's Menu tab: featured dishes, reorder arrows, stall photo and availability switches](docs/images/stall-menu.png)
 
 ## Highlights
 
@@ -39,7 +46,7 @@ move it along with **Start → Mark ready**, and the customer's tracker updates 
 - **Live updates** from RabbitMQ to the browser over Server-Sent Events, with polling as a
   safety net.
 - **Unpaid checkouts expire** without racing payments: both paths lock the checkout row.
-- **Tested at every level**, about 550 tests: unit and component tests, store tests against real
+- **Tested at every level**, about 640 tests: unit and component tests, store tests against real
   Postgres, consumer and publisher tests against real RabbitMQ, and an end-to-end payment and
   refund check in CI.
 - **Deployed for free** with CI-gated deploys: GitHub Actions, Render, Neon, CloudAMQP and
@@ -98,8 +105,8 @@ flowchart TB
 | Component              | Responsibility                                                  | Owns                                     |
 | ---------------------- | --------------------------------------------------------------- | ---------------------------------------- |
 | `apps/customer-web`    | Browse stalls, multi-stall cart, pay, track orders live         | cart and recent orders in `localStorage` |
-| `apps/stall-dashboard` | A stall's live board, plus sold out, open/closed, pause and prep time | the chosen stall in `localStorage`       |
-| `menu-service`         | Stalls, dishes, open or closed, dish photos                     | schema `menu`                            |
+| `apps/stall-dashboard` | A stall's live board; its menu (picks, order, photo, sold out); open/closed, pause and prep time | the chosen stall in `localStorage`       |
+| `menu-service`         | Stalls, dishes, open or closed, picks, menu order, dish photos  | schema `menu`                            |
 | `order-service`        | Checkouts priced from the menu, orders, the status state machine | schema `orders`                          |
 | `payment-service`      | Payments and refunds behind a `PaymentProvider` interface       | schema `payments`                        |
 | `notification-service` | Turns `OrderStatusChanged` into Server-Sent Events for browsers | nothing (stateless)                      |
@@ -136,7 +143,8 @@ classDiagram
       +String cuisine
       +Boolean isOpen
       +Int avgPrepMinutes
-      +String imageUrl
+      +DateTime pausedUntil
+      +UUID photoDishId
     }
     class Dish {
       +UUID id
@@ -144,6 +152,8 @@ classDiagram
       +String description
       +Int priceCents
       +Boolean isAvailable
+      +Boolean isFeatured
+      +Int position
       +String imageUrl
     }
   }
@@ -539,7 +549,7 @@ Smaller choices worth a look:
                └──────────────────────────────────────┘
 ```
 
-- **About 490 tests**, run with Vitest; `npm test` runs them all.
+- **About 640 tests**, run with Vitest; `npm test` runs them all.
 - **Database tests** (`*.db.test.ts`) run each service's real Prisma store against a throwaway
   `*_test` database. That covers SQL, transactions, the partial unique index, row locks and
   races (for example, paying and expiring the same checkout at the same moment, 50 times).
@@ -633,7 +643,7 @@ Tests: `npm test`. The Postgres and RabbitMQ tests use `TEST_DATABASE_URL` and
 ```text
 apps/
   customer-web/          React + Vite, phone-first: stalls, cart, pay, live trackers
-  stall-dashboard/       React + Vite: a stall's live board
+  stall-dashboard/       React + Vite: a stall's live board, menu and settings
 services/
   menu-service/          Fastify + Prisma, schema "menu"
   order-service/         Fastify + Prisma, schema "orders"; payment consumer, expiry job
