@@ -1,0 +1,11 @@
+name: StallCall CodeQL config
+
+# security-extended adds lower-precision security queries to the default set.
+queries:
+  - uses: security-extended
+
+# Scan only code we write: not build output or Prisma's generated client.
+paths-ignore:
+  - '**/dist/**'
+  - '**/coverage/**'
+  - '**/src/generated/**'

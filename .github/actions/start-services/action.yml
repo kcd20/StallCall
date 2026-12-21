@@ -1,0 +1,61 @@
+name: Start the services
+description: >-
+  Builds the four services, creates their tables, loads the sample menu, and
+  starts them in the background on ports 4001-4004, logging to e2e-logs/. Waits
+  until every RabbitMQ consumer is listening. Needs DATABASE_URL, RABBITMQ_URL
+  and ORDER_SERVICE_URL in the job's env, and Postgres and RabbitMQ running.
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/setup-node@v7
+      with:
+        node-version: 22
+        cache: npm
+
+    - shell: bash
+      run: npm ci
+
+    - name: Build the services
+      shell: bash
+      run: >-
+        npm run build -w @stallcall/shared -w @stallcall/menu-service -w @stallcall/order-service
+        -w @stallcall/payment-service -w @stallcall/notification-service
+
+    # order-service prices every order from the menu, so it needs one.
+    - name: Create the database tables and load the sample menu
+      shell: bash
+      run: |
+        npm exec -w @stallcall/menu-service -- prisma migrate deploy
+        npm run db:seed -w @stallcall/menu-service
+        npm exec -w @stallcall/order-service -- prisma migrate deploy
+        npm exec -w @stallcall/payment-service -- prisma migrate deploy
+
+    # In the background, each writing to its own log file.
+    - name: Start the services
+      shell: bash
+      run: |
+        mkdir -p e2e-logs
+        start() {
+          (cd "services/$1" && PORT=$2 nohup node dist/index.js > "../../e2e-logs/$1.log" 2>&1 &)
+        }
+        start menu-service 4001
+        start order-service 4002
+        start payment-service 4003
+        start notification-service 4004
+
+    # Up is not enough: an event published before a queue is listening is
+    # dropped, so wait until every consumer says it is listening.
+    - name: Wait until the services listen to RabbitMQ
+      shell: bash
+      run: |
+        for i in $(seq 1 60); do
+          if grep -q 'Listening for payments' e2e-logs/order-service.log 2>/dev/null &&
+             grep -q 'Listening for refund requests' e2e-logs/payment-service.log 2>/dev/null &&
+             grep -q 'Listening for order changes' e2e-logs/notification-service.log 2>/dev/null; then
+            exit 0
+          fi
+          sleep 1
+        done
+        echo "The services never started listening to RabbitMQ"
+        exit 1

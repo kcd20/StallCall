@@ -563,9 +563,11 @@ flowchart LR
     direction TB
     BT["build-test<br/>format, lint, build,<br/>typecheck, tests + coverage"]
     E2E["e2e<br/>real services + Postgres + RabbitMQ"]
+    SAST["sast<br/>CodeQL static analysis"]
+    DAST["dast<br/>OWASP ZAP scan of<br/>the running APIs"]
     DK["docker<br/>build each service image"]
     DEP["deploy<br/>changed services only,<br/>exact commit that passed"]
-    BT & E2E & DK --> DEP
+    BT & E2E & SAST & DAST & DK --> DEP
   end
 
   DEP -- deploy hooks --> RENDER
@@ -583,7 +585,11 @@ flowchart LR
 ```
 
 - **Every push** runs formatting, lint, build, typecheck, all tests with coverage, the
-  end-to-end check, and a Docker build of each service.
+  end-to-end check, two security scans, and a Docker build of each service.
+- **Security scans.** CodeQL (SAST) reads the TypeScript and the workflow files for security
+  bugs; its findings appear under the repo's Security tab. OWASP ZAP (DAST) starts the real
+  services, reads each one's OpenAPI description, and attacks every endpoint; its HTML reports
+  are attached to the run.
 - **Deploys happen only after all of that passes on `main`.** The last CI job calls Render's
   deploy hook for each service the push changed, pinned to the exact commit that passed
   ([`scripts/deploy-render.sh`](scripts/deploy-render.sh)). Render's own auto-deploy is off

@@ -129,55 +129,130 @@ jobs:
     steps:
       - uses: actions/checkout@v7
 
-      - uses: actions/setup-node@v7
-        with:
-          node-version: 22
-          cache: npm
-
-      - run: npm ci
-
-      - name: Build the services
-        run: >-
-          npm run build -w @stallcall/shared -w @stallcall/menu-service -w @stallcall/order-service
-          -w @stallcall/payment-service -w @stallcall/notification-service
-
-      # order-service prices every order from the menu, so it needs one.
-      - name: Create the database tables and load the sample menu
-        run: |
-          npm exec -w @stallcall/menu-service -- prisma migrate deploy
-          npm run db:seed -w @stallcall/menu-service
-          npm exec -w @stallcall/order-service -- prisma migrate deploy
-          npm exec -w @stallcall/payment-service -- prisma migrate deploy
-
-      # In the background, each writing to its own log file.
-      - name: Start the services
-        run: |
-          mkdir -p e2e-logs
-          start() {
-            (cd "services/$1" && PORT=$2 nohup node dist/index.js > "../../e2e-logs/$1.log" 2>&1 &)
-          }
-          start menu-service 4001
-          start order-service 4002
-          start payment-service 4003
-          start notification-service 4004
-
-      # Up is not enough: an event published before a queue is listening is
-      # dropped, so wait until every consumer says it is listening.
-      - name: Wait until the services listen to RabbitMQ
-        run: |
-          for i in $(seq 1 60); do
-            if grep -q 'Listening for payments' e2e-logs/order-service.log 2>/dev/null &&
-               grep -q 'Listening for refund requests' e2e-logs/payment-service.log 2>/dev/null &&
-               grep -q 'Listening for order changes' e2e-logs/notification-service.log 2>/dev/null; then
-              exit 0
-            fi
-            sleep 1
-          done
-          echo "The services never started listening to RabbitMQ"
-          exit 1
+      - uses: ./.github/actions/start-services
 
       - name: Check the payment flow
         run: node scripts/e2e-payment.mjs
+
+      - name: Service logs
+        if: ${{ failure() }}
+        run: |
+          for log in e2e-logs/*.log; do
+            echo "::group::$log"
+            cat "$log"
+            echo "::endgroup::"
+          done
+
+  # SAST: CodeQL reads the source without running it, looking for security
+  # bugs such as injection or untrusted data reaching a dangerous call. It also
+  # checks these workflow files ("actions"). Findings appear under the repo's
+  # Security > Code scanning tab; the job itself fails only if the scan breaks.
+  sast:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      security-events: write
+      actions: read
+    strategy:
+      fail-fast: false
+      matrix:
+        language: [javascript-typescript, actions]
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: github/codeql-action/init@v4
+        with:
+          languages: ${{ matrix.language }}
+          # TypeScript and workflow files need no build to be scanned.
+          build-mode: none
+          config-file: ./.github/codeql/codeql-config.yml
+
+      - uses: github/codeql-action/analyze@v4
+        with:
+          category: /language:${{ matrix.language }}
+
+  # DAST: runs the real services, then OWASP ZAP attacks them over HTTP. ZAP
+  # reads each service's OpenAPI description (/docs/json) to find every
+  # endpoint, then sends malformed and malicious requests and checks the
+  # responses (missing security headers, error pages that leak details,
+  # injection). notification-service is left out: it has no OpenAPI
+  # description, and its only real endpoint is a never-ending event stream.
+  # Each service's HTML report is uploaded as a zap-<service> artifact.
+  # Findings don't fail the job (fail_action: false); review the reports.
+  dast:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: stallcall
+          POSTGRES_PASSWORD: stallcall
+          POSTGRES_DB: stallcall_dast
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stallcall -d stallcall_dast"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      rabbitmq:
+        image: rabbitmq:3
+        env:
+          RABBITMQ_DEFAULT_USER: stallcall
+          RABBITMQ_DEFAULT_PASS: stallcall
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://stallcall:stallcall@localhost:5432/stallcall_dast
+      RABBITMQ_URL: amqp://stallcall:stallcall@localhost:5672
+      ORDER_SERVICE_URL: http://localhost:4002
+      PAYMENT_PROVIDER: mock
+      # A throwaway key for this job only, so ZAP can reach the admin routes
+      # (prices, new dishes) instead of being turned away at the door.
+      ADMIN_API_KEY: dast-only-not-a-secret
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/start-services
+
+      - name: Scan menu-service
+        uses: zaproxy/action-api-scan@v0.10.0
+        env:
+          ZAP_AUTH_HEADER: Authorization
+          ZAP_AUTH_HEADER_VALUE: Bearer dast-only-not-a-secret
+          ZAP_AUTH_HEADER_SITE: localhost:4001
+        with:
+          target: http://localhost:4001/docs/json
+          format: openapi
+          fail_action: false
+          allow_issue_writing: false
+          artifact_name: zap-menu-service
+
+      - name: Scan order-service
+        if: ${{ !cancelled() }}
+        uses: zaproxy/action-api-scan@v0.10.0
+        with:
+          target: http://localhost:4002/docs/json
+          format: openapi
+          fail_action: false
+          allow_issue_writing: false
+          artifact_name: zap-order-service
+
+      - name: Scan payment-service
+        if: ${{ !cancelled() }}
+        uses: zaproxy/action-api-scan@v0.10.0
+        with:
+          target: http://localhost:4003/docs/json
+          format: openapi
+          fail_action: false
+          allow_issue_writing: false
+          artifact_name: zap-payment-service
 
       - name: Service logs
         if: ${{ failure() }}
@@ -223,7 +298,7 @@ jobs:
   # _NOTIFICATION.
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [build-test, e2e, docker]
+    needs: [build-test, e2e, sast, dast, docker]
     runs-on: ubuntu-latest
     # One deploy at a time; a newer push's deploy replaces one still waiting.
     concurrency:
