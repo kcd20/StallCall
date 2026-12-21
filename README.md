@@ -559,6 +559,12 @@ Smaller choices worth a look:
   services with a 15-second payment deadline and plays a customer: decline, retry, pay, check
   that the orders reached the stalls and the live stream, have one stall cancel and wait for the
   refund, and watch an abandoned checkout expire.
+- **Load and stress tests** ([`scripts/load`](scripts/load)) with k6: simulated customers browse,
+  order from one or two stalls, pay, and wait for their orders to reach the stalls, while stall
+  tablets refresh their boards. The load test (20 customers at once for 3 minutes) runs in CI on
+  every push and fails if 95% of answers take over 500 ms, more than 1% of requests fail, or any
+  paid order doesn't reach its stall. The stress test climbs to 1,000 customers to find the limit,
+  then drops back to check it recovers; it runs from the Actions tab's "Run workflow" button.
 - **The tests were checked against deliberate bugs.** For each behaviour, the code was broken on
   purpose (for example, skipping the row lock, or not waiting for the grace period) to confirm a
   test fails.
@@ -575,9 +581,10 @@ flowchart LR
     E2E["e2e<br/>real services + Postgres + RabbitMQ"]
     SAST["sast<br/>CodeQL static analysis"]
     DAST["dast<br/>OWASP ZAP scan of<br/>the running APIs"]
+    PERF["performance<br/>k6 load test"]
     DK["docker<br/>build each service image"]
     DEP["deploy<br/>changed services only,<br/>exact commit that passed"]
-    BT & E2E & SAST & DAST & DK --> DEP
+    BT & E2E & SAST & DAST & PERF & DK --> DEP
   end
 
   DEP -- deploy hooks --> RENDER
@@ -595,7 +602,7 @@ flowchart LR
 ```
 
 - **Every push** runs formatting, lint, build, typecheck, all tests with coverage, the
-  end-to-end check, two security scans, and a Docker build of each service.
+  end-to-end check, two security scans, a load test, and a Docker build of each service.
 - **Security scans.** CodeQL (SAST) reads the TypeScript and the workflow files for security
   bugs; its findings appear under the repo's Security tab. OWASP ZAP (DAST) starts the real
   services, reads each one's OpenAPI description, and attacks every endpoint; its HTML reports

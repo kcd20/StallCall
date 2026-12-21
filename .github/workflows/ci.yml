@@ -3,6 +3,15 @@ name: CI
 on:
   push:
   pull_request:
+  # The Actions tab's "Run workflow" button: runs everything, and lets you
+  # choose the stress test instead of the load test.
+  workflow_dispatch:
+    inputs:
+      performance-test:
+        description: Which performance test to run
+        type: choice
+        options: [load, stress]
+        default: load
 
 jobs:
   build-test:
@@ -263,6 +272,84 @@ jobs:
             echo "::endgroup::"
           done
 
+  # Performance: runs the real services, then k6 plays many customers at once
+  # (scripts/load). On every push, the load test: a lunch-hour crowd, failing
+  # if answers get slow, requests fail, or a paid order doesn't reach its
+  # stall. From the "Run workflow" button, optionally the stress test instead:
+  # more and more customers until it struggles, to find the limit. The
+  # summary is on the run's page; the HTML report with graphs is uploaded as
+  # the k6-<test> artifact.
+  performance:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: stallcall
+          POSTGRES_PASSWORD: stallcall
+          POSTGRES_DB: stallcall_load
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U stallcall -d stallcall_load"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+      rabbitmq:
+        image: rabbitmq:3
+        env:
+          RABBITMQ_DEFAULT_USER: stallcall
+          RABBITMQ_DEFAULT_PASS: stallcall
+        ports:
+          - 5672:5672
+        options: >-
+          --health-cmd "rabbitmq-diagnostics -q ping"
+          --health-interval 5s
+          --health-timeout 10s
+          --health-retries 20
+    env:
+      DATABASE_URL: postgres://stallcall:stallcall@localhost:5432/stallcall_load
+      RABBITMQ_URL: amqp://stallcall:stallcall@localhost:5672
+      ORDER_SERVICE_URL: http://localhost:4002
+      PAYMENT_PROVIDER: mock
+      # load on pushes; whichever was chosen on a manual run.
+      TEST: ${{ inputs.performance-test || 'load' }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: ./.github/actions/start-services
+
+      - uses: grafana/setup-k6-action@v1
+        with:
+          k6-version: '2.4.0'
+
+      - name: Run the ${{ env.TEST }} test
+        env:
+          # Also save k6's live dashboard as a standalone HTML report.
+          K6_WEB_DASHBOARD: 'true'
+          K6_WEB_DASHBOARD_EXPORT: k6-report/${{ env.TEST }}.html
+        run: |
+          mkdir -p k6-report
+          k6 run scripts/load/$TEST.js | tee k6-report/$TEST-summary.txt
+
+      - name: Upload the report
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: k6-${{ env.TEST }}
+          path: k6-report/
+          retention-days: 14
+
+      - name: Service logs
+        if: ${{ failure() }}
+        run: |
+          for log in e2e-logs/*.log; do
+            echo "::group::$log"
+            cat "$log"
+            echo "::endgroup::"
+          done
+
   # Builds each service's Docker image to prove the Dockerfiles still work.
   # Nothing is pushed anywhere yet.
   docker:
@@ -298,7 +385,7 @@ jobs:
   # _NOTIFICATION.
   deploy:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [build-test, e2e, sast, dast, docker]
+    needs: [build-test, e2e, sast, dast, performance, docker]
     runs-on: ubuntu-latest
     # One deploy at a time; a newer push's deploy replaces one still waiting.
     concurrency:
