@@ -606,7 +606,14 @@ flowchart LR
 - **Security scans.** CodeQL (SAST) reads the TypeScript and the workflow files for security
   bugs; its findings appear under the repo's Security tab. OWASP ZAP (DAST) starts the real
   services, reads each one's OpenAPI description, and attacks every endpoint; its HTML reports
-  are attached to the run.
+  are attached to the run. Its first scan found no high or medium risks, only missing security
+  headers, which every service now sends through `@fastify/helmet`
+  ([`security-headers`](packages/shared/src/security-headers/index.ts)).
+- **The apps send security headers too.** Their build writes Cloudflare's `_headers` file
+  ([`vite-security-headers`](packages/ui/src/vite-security-headers.ts)): a Content-Security-Policy
+  that allows only the app's own scripts and styles and calls to its own services (built from the
+  same `VITE_*_API_URL` settings), and `frame-ancestors 'none'`, so no other site can show the
+  stall dashboard in a hidden frame and trick a stall into cancelling (and refunding) an order.
 - **Deploys happen only after all of that passes on `main`.** The last CI job calls Render's
   deploy hook for each service the push changed, pinned to the exact commit that passed
   ([`scripts/deploy-render.sh`](scripts/deploy-render.sh)). Render's own auto-deploy is off

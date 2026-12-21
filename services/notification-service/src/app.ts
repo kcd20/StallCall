@@ -1,10 +1,12 @@
 import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
 import Fastify, {
   type FastifyReply,
   type FastifyRequest,
   type FastifyServerOptions,
 } from 'fastify';
 import { z } from 'zod';
+import { SECURITY_HEADERS } from '@stallcall/shared/security-headers';
 import {
   createLiveUpdates,
   type LiveUpdates,
@@ -34,6 +36,8 @@ export function buildApp(
   opts: FastifyServerOptions = {},
 ) {
   const app = Fastify(opts);
+  // Security headers on every response (see @stallcall/shared/security-headers).
+  app.register(helmet, SECURITY_HEADERS);
   // In production the apps are served from other web addresses than the
   // services, so browsers must be told those origins may call (CORS). Unset in
   // dev, where Vite's proxy makes everything one origin.

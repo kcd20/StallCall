@@ -1,4 +1,5 @@
 import react from '@vitejs/plugin-react';
+import { securityHeaders } from '@stallcall/ui/vite-security-headers';
 import { defineConfig } from 'vitest/config';
 
 // In development the browser only talks to Vite (port 5174), and Vite passes
@@ -14,7 +15,8 @@ function proxyTo(prefix: string, target: string) {
 }
 
 export default defineConfig({
-  plugins: [react()],
+  // securityHeaders: writes dist/_headers (CSP and friends) for Cloudflare.
+  plugins: [react(), securityHeaders()],
   server: {
     port: 5174,
     strictPort: true,

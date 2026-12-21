@@ -17,6 +17,14 @@
     "./wait": {
       "types": "./dist/wait/index.d.ts",
       "default": "./dist/wait/index.js"
+    },
+    "./security-headers": {
+      "types": "./dist/security-headers/index.d.ts",
+      "default": "./dist/security-headers/index.js"
+    },
+    "./menu-limits": {
+      "types": "./dist/menu-limits/index.d.ts",
+      "default": "./dist/menu-limits/index.js"
     }
   },
   "files": [

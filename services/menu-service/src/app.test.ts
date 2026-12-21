@@ -137,6 +137,24 @@ describe('GET /health', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ status: 'ok', service: 'menu-service' });
   });
+
+  it('sends security headers', async () => {
+    const res = await app.inject({ method: 'GET', url: '/health' });
+
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    expect(res.headers['strict-transport-security']).toBeDefined();
+    // JSON, not HTML pages: no CSP (see @stallcall/shared/security-headers).
+    expect(res.headers['content-security-policy']).toBeUndefined();
+  });
+
+  it('lets the apps, on other sites, show dish photos', async () => {
+    const res = await app.inject({ method: 'GET', url: '/images/dishes/char-kway-teow-small.jpg' });
+
+    expect(res.statusCode).toBe(200);
+    // same-origin here would make browsers refuse the <img> on the apps' sites.
+    expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
+  });
 });
 
 describe("GET /wake (the apps' wake-up check)", () => {

@@ -182,6 +182,16 @@ describe('GET /health', () => {
     expect(res.statusCode).toBe(200);
     expect(res.json()).toEqual({ status: 'ok', service: 'order-service' });
   });
+
+  it('sends security headers', async () => {
+    const res = await app.inject({ method: 'GET', url: '/health' });
+
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    expect(res.headers['strict-transport-security']).toBeDefined();
+    // JSON, not HTML pages: no CSP (see @stallcall/shared/security-headers).
+    expect(res.headers['content-security-policy']).toBeUndefined();
+  });
 });
 
 describe("GET /wake (the apps' wake-up check)", () => {

@@ -1,4 +1,5 @@
 import cors from '@fastify/cors';
+import helmet from '@fastify/helmet';
 import swagger from '@fastify/swagger';
 import swaggerUi from '@fastify/swagger-ui';
 import Fastify, { type FastifyBaseLogger, type FastifyServerOptions } from 'fastify';
@@ -9,6 +10,7 @@ import {
   type FastifyPluginAsyncZod,
 } from 'fastify-type-provider-zod';
 import type { OrderStatusChanged } from '@stallcall/shared';
+import { SECURITY_HEADERS } from '@stallcall/shared/security-headers';
 import { announce as announceEvents, orderStatusChanged, type EventPublisher } from './events.js';
 import { priceOrders } from './menu-check.js';
 import { MenuServiceError, type MenuClient } from './menu-client.js';
@@ -56,6 +58,8 @@ export const DEFAULT_BOARD_WINDOW_HOURS = 3;
 
 export function buildApp(deps: AppDeps, opts: FastifyServerOptions = {}) {
   const app = Fastify(opts);
+  // Security headers on every response (see @stallcall/shared/security-headers).
+  app.register(helmet, SECURITY_HEADERS);
   // In production the apps are served from other web addresses than the
   // services, so browsers must be told those origins may call (CORS). Unset in
   // dev, where Vite's proxy makes everything one origin.

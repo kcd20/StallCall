@@ -1,9 +1,7 @@
 import { z } from 'zod';
+import { MAX_FEATURED_DISHES } from '../menu-limits/index.js';
 
 // menu-service's answers: GET /stalls and GET /stalls/:id.
-
-// The stall list previews this many dishes, so a stall features at most this many.
-export const MAX_FEATURED_DISHES = 3;
 
 export const StallSummarySchema = z.object({
   id: z.uuid(),

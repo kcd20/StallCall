@@ -32,6 +32,20 @@ describe('GET /health', () => {
   });
 });
 
+describe('security headers', () => {
+  it('are sent with every response', async () => {
+    const app = buildApp();
+    const res = await app.inject({ method: 'GET', url: '/health' });
+
+    expect(res.headers['x-content-type-options']).toBe('nosniff');
+    expect(res.headers['cross-origin-resource-policy']).toBe('cross-origin');
+    expect(res.headers['strict-transport-security']).toBeDefined();
+    // JSON, not HTML pages: no CSP (see @stallcall/shared/security-headers).
+    expect(res.headers['content-security-policy']).toBeUndefined();
+    await app.close();
+  });
+});
+
 describe("GET /wake (the apps' wake-up check)", () => {
   const app = buildApp();
 

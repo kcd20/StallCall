@@ -1,6 +1,6 @@
 import { useIsMutating, useMutation, useQueryClient } from '@tanstack/react-query';
 import { createContext, useContext, useId, useState } from 'react';
-import { MAX_FEATURED_DISHES } from '@stallcall/shared';
+import { MAX_FEATURED_DISHES } from '@stallcall/shared/menu-limits';
 import {
   moveDish,
   setDishAvailable,
